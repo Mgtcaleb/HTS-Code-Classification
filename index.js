@@ -56,10 +56,10 @@ if (HF_TOKEN) {
 
 const USITC_TOKEN = process.env.USITC_TOKEN;
 // ── HSN Code Validator (GSTZen) ──
-const GSTZEN_HSN_VALIDATOR_URL = 'https://my.gstzen.in/api/v1/publicutil/hsn-code-validator';
-const GSTZEN_CSRF_TOKEN = process.env.GSTZEN_CSRF_TOKEN || '';
-const GSTZEN_COOKIE = process.env.GSTZEN_COOKIE || '';
-const ENABLE_GSTZEN_VALIDATOR = process.env.ENABLE_GSTZEN_VALIDATOR === 'true' && (GSTZEN_CSRF_TOKEN || GSTZEN_COOKIE);
+// Uses official Token-based API: https://my.gstzen.in/api/hsn-code-validator-api/
+const GSTZEN_HSN_VALIDATOR_URL = 'https://my.gstzen.in/api/hsn-code-validator-api/';
+const GSTZEN_API_TOKEN = process.env.GSTZEN_API_TOKEN || '';
+const ENABLE_GSTZEN_VALIDATOR = process.env.ENABLE_GSTZEN_VALIDATOR === 'true' && !!GSTZEN_API_TOKEN;
 
 // ── HTSC / USITC Switch ──
 // Defaults to false (HTSC turned off to avoid errors and prioritize ICEGATE accuracy)
@@ -123,32 +123,17 @@ async function validateHSNCodeGSTZen(hsnCode) {
     }
 
     try {
+        // Official GSTZen API auth: plain `Token: <key>` header (not Authorization).
         const headers = {
             'accept': 'application/json, text/plain, */*',
-            'accept-language': 'en-IN,en-US;q=0.9,en;q=0.8',
             'content-type': 'application/json',
-            'origin': 'https://my.gstzen.in',
-            'referer': 'https://my.gstzen.in/p/hsn-code-validator/',
-            'sec-ch-ua': '"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"',
-            'sec-ch-ua-mobile': '?0',
-            'sec-ch-ua-platform': '"macOS"',
-            'sec-fetch-dest': 'empty',
-            'sec-fetch-mode': 'cors',
-            'sec-fetch-site': 'same-origin',
-            'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36'
+            'token': GSTZEN_API_TOKEN
         };
-
-        if (GSTZEN_CSRF_TOKEN) {
-            headers['x-csrftoken'] = GSTZEN_CSRF_TOKEN;
-        }
-        if (GSTZEN_COOKIE) {
-            headers['cookie'] = GSTZEN_COOKIE;
-        }
 
         const response = await fetch(GSTZEN_HSN_VALIDATOR_URL, {
             method: 'POST',
             headers,
-            body: JSON.stringify({ text: cleanCode + '\n' }),
+            body: JSON.stringify({ hsn_codes: [cleanCode] }),
             signal: AbortSignal.timeout(10000)
         });
 
@@ -157,29 +142,44 @@ async function validateHSNCodeGSTZen(hsnCode) {
         }
 
         const data = await response.json();
-        
-        // Parse response - GSTZen typically returns validation result
-        // The exact structure depends on their API response format
-        let valid = false;
-        let description = '';
-        let gstRate = '';
 
+        // GSTZen returns HTTP 200 with status: 0 / success: false when the
+        // account lacks a valid subscription or the key is bad.
         if (data && typeof data === 'object') {
-            // Check various possible response formats
-            if (data.valid !== undefined) valid = data.valid;
-            if (data.isValid !== undefined) valid = data.isValid;
-            if (data.success !== undefined) valid = data.success;
-            
-            description = data.description || data.desc || data.name || data.hsnDescription || '';
-            gstRate = data.gstRate || data.rate || data.gst_rate || data.taxRate || '';
-            
-            // Some APIs return data in nested objects
-            if (data.data) {
-                valid = data.data.valid || data.data.isValid || valid;
-                description = data.data.description || data.data.desc || description;
-                gstRate = data.data.gstRate || data.data.rate || gstRate;
+            const status = data.status ?? data.success ?? data.isValid;
+            const message = data.message || data.error || '';
+            if ((status === false || status === 0 || status === '0') && message) {
+                return { valid: false, description: '', gstRate: '', error: `GSTZen API: ${message}` };
             }
         }
+
+        // Response may be a single object, an array, or { hsn_codes: [...] }.
+        // Normalize to a list of entries so we can pick the one matching our code.
+        let entries = [];
+        if (Array.isArray(data)) {
+            entries = data;
+        } else if (data && typeof data === 'object') {
+            const nested = data.hsn_codes || data.results || data.data;
+            if (Array.isArray(nested)) entries = nested;
+            else if (nested && typeof nested === 'object') entries = [nested];
+            else entries = [data];
+        }
+
+        const entry = entries.find(e => {
+            if (!e || typeof e !== 'object') return false;
+            const code = String(e.hsn_code || e.hsnCode || e.code || e.hsn || '').replace(/[^0-9]/g, '');
+            return code === cleanCode;
+        }) || entries[0] || {};
+
+        // The validated flag may be named differently per response shape.
+        let valid = false;
+        if (entry.valid !== undefined) valid = !!entry.valid;
+        else if (entry.is_valid !== undefined) valid = !!entry.is_valid;
+        else if (entry.isValid !== undefined) valid = !!entry.isValid;
+        else if (entry.validity !== undefined) valid = entry.validity === true || String(entry.validity).toLowerCase() === 'valid';
+
+        const description = entry.description || entry.desc || entry.name || entry.hsn_description || '';
+        const gstRate = entry.gst_rate || entry.gstRate || entry.rate || entry.tax_rate || entry.taxRate || '';
 
         return {
             valid,
@@ -218,7 +218,6 @@ async function fetchGSTZenHSNMasterData() {
             'accept-language': 'en-IN,en-US;q=0.9,en;q=0.8',
             'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
         };
-        if (GSTZEN_COOKIE) headers['cookie'] = GSTZEN_COOKIE;
 
         const response = await fetch(GSTZEN_HSN_MASTER_URL, {
             method: 'GET', headers, signal: AbortSignal.timeout(30000)
@@ -1209,10 +1208,9 @@ async function checkServiceHealth() {
                 method: 'POST',
                 headers: {
                     'content-type': 'application/json',
-                    'x-csrftoken': GSTZEN_CSRF_TOKEN || '',
-                    'cookie': GSTZEN_COOKIE || ''
+                    'token': GSTZEN_API_TOKEN
                 },
-                body: JSON.stringify({ text: '9999\n' }), // Test with invalid code
+                body: JSON.stringify({ hsn_codes: ['9999'] }),
                 signal: AbortSignal.timeout(5000)
             });
             serviceHealth.gstzen = gstzenRes.ok;
@@ -1245,8 +1243,8 @@ app.get('/api/ping', (req, res) => {
 // POST /api/validate-hsn with { "hsnCode": "1001" }
 app.post('/api/validate-hsn', async (req, res) => {
     if (!ENABLE_GSTZEN_VALIDATOR) {
-        return res.status(503).json({ 
-            error: 'GSTZen validator not enabled. Set ENABLE_GSTZEN_VALIDATOR=true with valid credentials.' 
+        return res.status(503).json({
+            error: 'GSTZen validator not enabled. Set ENABLE_GSTZEN_VALIDATOR=true and GSTZEN_API_TOKEN=<key from your GSTZen profile>.'
         });
     }
 
@@ -1270,7 +1268,7 @@ app.post('/api/validate-hsn', async (req, res) => {
 app.post('/api/auto-fetch-hsn', async (req, res) => {
     if (!ENABLE_GSTZEN_VALIDATOR) {
         return res.status(503).json({
-            error: 'GSTZen not enabled. Set ENABLE_GSTZEN_VALIDATOR=true with valid credentials.'
+            error: 'GSTZen not enabled. Set ENABLE_GSTZEN_VALIDATOR=true and GSTZEN_API_TOKEN=<key>.'
         });
     }
 
@@ -1298,7 +1296,7 @@ app.post('/api/auto-fetch-hsn', async (req, res) => {
 app.post('/api/search-gstzen-master', async (req, res) => {
     if (!ENABLE_GSTZEN_VALIDATOR) {
         return res.status(503).json({
-            error: 'GSTZen not enabled. Set ENABLE_GSTZEN_VALIDATOR=true with valid credentials.'
+            error: 'GSTZen not enabled. Set ENABLE_GSTZEN_VALIDATOR=true and GSTZEN_API_TOKEN=<key>.'
         });
     }
 
