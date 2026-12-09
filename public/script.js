@@ -323,6 +323,30 @@ document.addEventListener('DOMContentLoaded', () => {
                         row.querySelector('.col-policy').textContent = data.data.india.importPolicy || 'N/A';
                         row.querySelector('.col-bcd').textContent = data.data.india.indiaDuty || 'N/A';
                     }
+                    
+                    // Display GSTZen validation if available
+                    if (data.data.gstzen) {
+                        const gstzen = data.data.gstzen;
+                        let gstzenText = 'N/A';
+                        if (gstzen.valid === true) {
+                            gstzenText = '✅ Valid';
+                        } else if (gstzen.valid === false) {
+                            gstzenText = '❌ Invalid';
+                        } else if (gstzen.valid === null) {
+                            gstzenText = gstzen.error || 'Not enabled';
+                        }
+                        if (gstzen.description) {
+                            gstzenText += `: ${gstzen.description}`;
+                        }
+                        if (gstzen.gstRate) {
+                            gstzenText += ` (GST: ${gstzen.gstRate})`;
+                        }
+                        // Add to article description column or create a new display
+                        const descCell = row.querySelector('.col-desc');
+                        if (descCell) {
+                            descCell.textContent += `\n[GSTZen] ${gstzenText}`;
+                        }
+                    }
                 } else {
                     row.querySelector('.col-desc').textContent = data.result || '';
                 }
@@ -390,7 +414,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
 
-            let csvContent = "Original Title,Export Destination,Refined Name,Article Description,ITC-HS Code,India Description,India Import Policy,India BCD,Status\n";
+            let csvContent = "Original Title,Export Destination,Refined Name,Article Description,ITC-HS Code,India Description,India Import Policy,India BCD,GSTZen Validation,Status\n";
 
             rows.forEach(row => {
                 const cols = Array.from(row.querySelectorAll('td:not(.col-actions)')).map(td => {
@@ -421,7 +445,7 @@ function updateIndicator(id, isOnline) {
 
 function checkApiStatus() {
     // Reset active APIs to checking
-    ['status-server', 'status-brain', 'status-icegate'].forEach(id => {
+    ['status-server', 'status-brain', 'status-icegate', 'status-gstzen'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.className = 'api-status checking';
     });
@@ -465,6 +489,21 @@ function checkApiStatus() {
                 iceEl.className = data.icegate ? 'api-status online' : 'api-status offline';
                 iceEl.querySelector('.status-text').textContent = 'ICEGate';
             }
+
+            // GSTZen HSN Validator status
+            const gstzenEl = document.getElementById('status-gstzen');
+            if (gstzenEl) {
+                if (data.gstzen === 'disabled' || data.gstzen === false) {
+                    gstzenEl.className = 'api-status disabled';
+                    gstzenEl.querySelector('.status-text').textContent = 'GSTZen: Off';
+                } else if (data.gstzen === true) {
+                    gstzenEl.className = 'api-status online';
+                    gstzenEl.querySelector('.status-text').textContent = 'GSTZen: On';
+                } else {
+                    gstzenEl.className = 'api-status offline';
+                    gstzenEl.querySelector('.status-text').textContent = 'GSTZen: Error';
+                }
+            }
         })
         .catch(error => {
             console.error('API Status Check Failed:', error);
@@ -476,6 +515,11 @@ function checkApiStatus() {
                 usitcEl.querySelector('.status-text').textContent = 'HTSC: Off';
             }
             updateIndicator('status-icegate', false);
+            const gstzenEl = document.getElementById('status-gstzen');
+            if (gstzenEl) {
+                gstzenEl.className = 'api-status offline';
+                gstzenEl.querySelector('.status-text').textContent = 'GSTZen: Error';
+            }
         });
 }
 
