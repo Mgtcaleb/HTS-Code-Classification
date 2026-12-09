@@ -333,6 +333,25 @@ const HTS_TAXONOMY_RULES = [
         ]
     },
     {
+        category: "Tea / Chai / Herbal Tea",
+        pattern: /\b(tea|chai|herbal\s*tea|green\s*tea|black\s*tea|white\s*tea|oolong\s*tea|earl\s*grey|english\s*breakfast|masala\s*chai|leaf\s*tea|loose\s*tea|tea\s*bags?|tea\s*leaves?)\b/i,
+        negativePattern: /\b(tea\s*tree|tea\s*towel|tea\s*cup|tea\s*pot|tea\s*spoon|tea\s*light|tea\s*rose)\b/i,
+        headings: ["0902", "2106"],
+        allowedChapters: ["09", "21"],
+        keywords: ["tea black", "tea green", "tea fermented", "tea herbal", "tea preparations"],
+        fallbackCandidates: [
+            { code: "09021010", desc: "Green tea (not fermented) in immediate packings of a content not exceeding 3 kg" },
+            { code: "09021020", desc: "Green tea (not fermented) in immediate packings of a content exceeding 3 kg" },
+            { code: "09022010", desc: "Green tea (fermented) in immediate packings of a content not exceeding 3 kg" },
+            { code: "09022020", desc: "Green tea (fermented) in immediate packings of a content exceeding 3 kg" },
+            { code: "09023010", desc: "Black tea (fermented) and partly fermented tea in immediate packings of a content not exceeding 3 kg" },
+            { code: "09023020", desc: "Black tea (fermented) and partly fermented tea in immediate packings of a content exceeding 3 kg" },
+            { code: "09024010", desc: "Other black tea (fermented) and other partly fermented tea in immediate packings of a content not exceeding 3 kg" },
+            { code: "09024020", desc: "Other black tea (fermented) and other partly fermented tea in immediate packings of a content exceeding 3 kg" },
+            { code: "21069090", desc: "Food preparations not elsewhere specified or included: tea preparations, instant tea, flavoured tea" }
+        ]
+    },
+    {
         category: "Footwear / Shoes",
         pattern: /\b(shoes|sneakers|running\s*shoes|athletic\s*shoes|boots|sandals|slippers|loafers|footwear|flip\s*flops)\b/i,
         headings: ["6402", "6403", "6404", "6405"],
@@ -645,6 +664,13 @@ function heuristicHeadingsForTitle(title) {
             refinedName: cleanCustomsTitle(title),
             headings: ['3304'],
             allowedChapters: ['33']
+        };
+    }
+    if (/\b(tea|chai|herbal\s*tea|green\s*tea|black\s*tea|leaf\s*tea|loose\s*tea|tea\s*bags?|tea\s*leaves?)\b/.test(t) && !/\b(tea\s*tree|tea\s*towel|tea\s*cup|tea\s*pot|tea\s*spoon|tea\s*light|tea\s*rose)\b/.test(t)) {
+        return {
+            refinedName: cleanCustomsTitle(title),
+            headings: ['0902', '2106'],
+            allowedChapters: ['09', '21']
         };
     }
     return null;
