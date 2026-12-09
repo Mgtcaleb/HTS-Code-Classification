@@ -1023,6 +1023,30 @@ app.get('/api/ping', (req, res) => {
     });
 });
 
+// ── Standalone HSN Code Validator (GSTZen) ──
+// POST /api/validate-hsn with { "hsnCode": "1001" }
+app.post('/api/validate-hsn', async (req, res) => {
+    if (!ENABLE_GSTZEN_VALIDATOR) {
+        return res.status(503).json({ 
+            error: 'GSTZen validator not enabled. Set ENABLE_GSTZEN_VALIDATOR=true with valid credentials.' 
+        });
+    }
+
+    const { hsnCode } = req.body;
+    
+    if (!hsnCode) {
+        return res.status(400).json({ error: 'hsnCode is required in request body' });
+    }
+
+    try {
+        const result = await validateHSNCodeGSTZen(hsnCode);
+        res.json({ success: true, data: result });
+    } catch (e) {
+        console.error('HSN validation error:', e.message);
+        res.status(500).json({ error: e.message });
+    }
+});
+
 // ── Keep-Alive Worker (Anti-Sleep) ──
 // Render free tier sleeps after 15 mins. This pings every 14 mins.
 let keepAliveTimer;
