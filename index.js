@@ -55,6 +55,12 @@ if (HF_TOKEN) {
 }
 
 const USITC_TOKEN = process.env.USITC_TOKEN;
+// ── HSN Code Validator (GSTZen) ──
+const GSTZEN_HSN_VALIDATOR_URL = 'https://my.gstzen.in/api/v1/publicutil/hsn-code-validator';
+const GSTZEN_CSRF_TOKEN = process.env.GSTZEN_CSRF_TOKEN || '';
+const GSTZEN_COOKIE = process.env.GSTZEN_COOKIE || '';
+const ENABLE_GSTZEN_VALIDATOR = process.env.ENABLE_GSTZEN_VALIDATOR === 'true' && (GSTZEN_CSRF_TOKEN || GSTZEN_COOKIE);
+
 // ── HTSC / USITC Switch ──
 // Defaults to false (HTSC turned off to avoid errors and prioritize ICEGATE accuracy)
 const ENABLE_USITC = process.env.ENABLE_USITC === 'true';
@@ -99,6 +105,91 @@ async function searchIcegateByHeading(heading) {
     } catch (e) {
         console.error(`ICEGate heading search error for ${h4}:`, e.message);
         return [];
+    }
+}
+
+/**
+ * Validate HSN code using GSTZen API
+ * Returns { valid: boolean, description: string, gstRate: string, error?: string }
+ */
+async function validateHSNCodeGSTZen(hsnCode) {
+    if (!ENABLE_GSTZEN_VALIDATOR) {
+        return { valid: null, description: '', gstRate: '', error: 'GSTZen validator not configured' };
+    }
+
+    const cleanCode = String(hsnCode).replace(/[^0-9]/g, '');
+    if (!cleanCode || cleanCode.length < 2) {
+        return { valid: false, description: '', gstRate: '', error: 'Invalid HSN code format' };
+    }
+
+    try {
+        const headers = {
+            'accept': 'application/json, text/plain, */*',
+            'accept-language': 'en-IN,en-US;q=0.9,en;q=0.8',
+            'content-type': 'application/json',
+            'origin': 'https://my.gstzen.in',
+            'referer': 'https://my.gstzen.in/p/hsn-code-validator/',
+            'sec-ch-ua': '"Chromium";v="158", "Not.A/Brand";v="24", "Google Chrome";v="158"',
+            'sec-ch-ua-mobile': '?0',
+            'sec-ch-ua-platform': '"macOS"',
+            'sec-fetch-dest': 'empty',
+            'sec-fetch-mode': 'cors',
+            'sec-fetch-site': 'same-origin',
+            'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36'
+        };
+
+        if (GSTZEN_CSRF_TOKEN) {
+            headers['x-csrftoken'] = GSTZEN_CSRF_TOKEN;
+        }
+        if (GSTZEN_COOKIE) {
+            headers['cookie'] = GSTZEN_COOKIE;
+        }
+
+        const response = await fetch(GSTZEN_HSN_VALIDATOR_URL, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ text: cleanCode + '\n' }),
+            signal: AbortSignal.timeout(10000)
+        });
+
+        if (!response.ok) {
+            return { valid: false, description: '', gstRate: '', error: `HTTP ${response.status}: ${response.statusText}` };
+        }
+
+        const data = await response.json();
+        
+        // Parse response - GSTZen typically returns validation result
+        // The exact structure depends on their API response format
+        let valid = false;
+        let description = '';
+        let gstRate = '';
+
+        if (data && typeof data === 'object') {
+            // Check various possible response formats
+            if (data.valid !== undefined) valid = data.valid;
+            if (data.isValid !== undefined) valid = data.isValid;
+            if (data.success !== undefined) valid = data.success;
+            
+            description = data.description || data.desc || data.name || data.hsnDescription || '';
+            gstRate = data.gstRate || data.rate || data.gst_rate || data.taxRate || '';
+            
+            // Some APIs return data in nested objects
+            if (data.data) {
+                valid = data.data.valid || data.data.isValid || valid;
+                description = data.data.description || data.data.desc || description;
+                gstRate = data.data.gstRate || data.data.rate || gstRate;
+            }
+        }
+
+        return {
+            valid,
+            description: String(description).trim(),
+            gstRate: String(gstRate).trim(),
+            rawResponse: data
+        };
+    } catch (e) {
+        console.error(`GSTZen HSN validator error for ${hsnCode}:`, e.message);
+        return { valid: false, description: '', gstRate: '', error: e.message };
     }
 }
 
@@ -892,9 +983,28 @@ async function checkServiceHealth() {
         const iceRes = await fetch('https://www.icegate.gov.in/Webappl/Desc_details_itchs?cth=33051000&item_desc=');
         serviceHealth.icegate = iceRes.ok;
     } catch { serviceHealth.icegate = false; }
+
+    // 5. GSTZen HSN Validator
+    if (ENABLE_GSTZEN_VALIDATOR) {
+        try {
+            const gstzenRes = await fetch(GSTZEN_HSN_VALIDATOR_URL, {
+                method: 'POST',
+                headers: {
+                    'content-type': 'application/json',
+                    'x-csrftoken': GSTZEN_CSRF_TOKEN || '',
+                    'cookie': GSTZEN_COOKIE || ''
+                },
+                body: JSON.stringify({ text: '9999\n' }), // Test with invalid code
+                signal: AbortSignal.timeout(5000)
+            });
+            serviceHealth.gstzen = gstzenRes.ok;
+        } catch { serviceHealth.gstzen = false; }
+    } else {
+        serviceHealth.gstzen = 'disabled';
+    }
     
     serviceHealth.lastChecked = Date.now();
-    console.log(`Health check complete: HF=${serviceHealth.huggingFace} OR=${serviceHealth.openRouter} USITC=${serviceHealth.usitc} ICE=${serviceHealth.icegate}`);
+    console.log(`Health check complete: HF=${serviceHealth.huggingFace} OR=${serviceHealth.openRouter} USITC=${serviceHealth.usitc} ICE=${serviceHealth.icegate} GSTZen=${serviceHealth.gstzen}`);
 }
 
 // Run health checks every 2 minutes to prevent rate limiting
@@ -908,7 +1018,8 @@ app.get('/api/ping', (req, res) => {
         huggingFace: serviceHealth.huggingFace,
         openRouter: serviceHealth.openRouter,
         usitc: ENABLE_USITC ? serviceHealth.usitc : 'disabled',
-        icegate: serviceHealth.icegate
+        icegate: serviceHealth.icegate,
+        gstzen: ENABLE_GSTZEN_VALIDATOR ? serviceHealth.gstzen : 'disabled'
     });
 });
 
@@ -1307,6 +1418,7 @@ app.post('/api/classify', async (req, res) => {
 
         // ── Step 4: Fetch rate using the VALIDATED code ──
         let indiaData = null;
+        let gstzenValidation = null;
         if (hsCode) {
             console.log(`Step 4: Fetching Duty Rate for validated code: ${hsCode}...`);
             const [fetchedRate, fetchedIndiaData] = await Promise.all([
@@ -1324,6 +1436,13 @@ app.post('/api/classify', async (req, res) => {
                 if (rate !== "Unknown") hsCode = trimmed;
             }
             console.log('India data:', indiaData);
+
+            // ── Step 5: Validate HSN code with GSTZen (Indian GST) ──
+            if (ENABLE_GSTZEN_VALIDATOR) {
+                console.log(`Step 5: Validating HSN code ${hsCode} with GSTZen...`);
+                gstzenValidation = await validateHSNCodeGSTZen(hsCode);
+                console.log('GSTZen validation:', gstzenValidation);
+            }
         }
 
         const finalResult = `product name: ${productName}\nHS Code: ${hsCode}\narticle description: ${articleDescription}\ngeneral duty rate: ${rate}`;
@@ -1334,7 +1453,8 @@ app.post('/api/classify', async (req, res) => {
             hsCode,
             articleDescription,
             dutyRate: rate,
-            india: indiaData || { itcCode: 'N/A', itcDesc: 'N/A', importPolicy: 'N/A', indiaDuty: 'N/A', uqc: 'N/A' }
+            india: indiaData || { itcCode: 'N/A', itcDesc: 'N/A', importPolicy: 'N/A', indiaDuty: 'N/A', uqc: 'N/A' },
+            gstzen: gstzenValidation || { valid: null, description: '', gstRate: '', error: 'GSTZen validator not enabled' }
         };
 
         const responsePayload = { result: finalResult, data: structuredData };
