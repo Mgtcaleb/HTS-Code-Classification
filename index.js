@@ -193,9 +193,201 @@ async function validateHSNCodeGSTZen(hsnCode) {
     }
 }
 
+// ── GSTZen HS Code Master Data Fetcher ──
+const GSTZEN_HSN_MASTER_URL = 'https://my.gstzen.in/p/useful-tools/master-data/hsn-codes/';
+const gstzenMasterCache = new Map(); // chapter -> array of {code, description, gstRate}
+let gstzenMasterLoaded = false;
+let gstzenMasterLoading = false;
+
 /**
- * Detect if a model is an OpenRouter decisions model (which requires /api/alpha/decisions)
+ * Fetch and parse HS code master data from GSTZen
  */
+async function fetchGSTZenHSNMasterData() {
+    if (gstzenMasterLoaded) return true;
+    if (gstzenMasterLoading) {
+        while (gstzenMasterLoading) await new Promise(r => setTimeout(r, 100));
+        return gstzenMasterLoaded;
+    }
+
+    gstzenMasterLoading = true;
+    console.log('Fetching GSTZen HS code master data...');
+
+    try {
+        const headers = {
+            'accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+            'accept-language': 'en-IN,en-US;q=0.9,en;q=0.8',
+            'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
+        };
+        if (GSTZEN_COOKIE) headers['cookie'] = GSTZEN_COOKIE;
+
+        const response = await fetch(GSTZEN_HSN_MASTER_URL, {
+            method: 'GET', headers, signal: AbortSignal.timeout(30000)
+        });
+
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const html = await response.text();
+        
+        let masterData = [];
+        
+        // Strategy 1: Look for embedded JSON (Next.js __NEXT_DATA__)
+        const jsonMatches = html.match(/<script[^>]*id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/gi);
+        if (jsonMatches) {
+            for (const match of jsonMatches) {
+                const jsonContent = match.replace(/<script[^>]*>/, '').replace(/<\/script>/, '');
+                try {
+                    const data = JSON.parse(jsonContent);
+                    const found = findHSNDataInObject(data);
+                    if (found && found.length > 0) { masterData = found; break; }
+                } catch (e) {}
+            }
+        }
+
+        // Strategy 2: Parse HTML tables
+        if (masterData.length === 0) masterData = parseHSNTableFromHTML(html);
+        
+        // Strategy 3: Extract from page text
+        if (masterData.length === 0) masterData = extractHSNFromPageText(html);
+
+        if (masterData.length > 0) {
+            for (const item of masterData) {
+                const chapter = String(item.code).substring(0, 2);
+                if (!gstzenMasterCache.has(chapter)) gstzenMasterCache.set(chapter, []);
+                gstzenMasterCache.get(chapter).push(item);
+            }
+            for (const codes of gstzenMasterCache.values()) {
+                codes.sort((a, b) => a.code.localeCompare(b.code));
+            }
+            gstzenMasterLoaded = true;
+            console.log(`GSTZen master data loaded: ${masterData.length} codes across ${gstzenMasterCache.size} chapters`);
+            return true;
+        }
+        gstzenMasterLoaded = false;
+        return false;
+    } catch (e) {
+        console.error('Failed to fetch GSTZen HS master data:', e.message);
+        gstzenMasterLoaded = false;
+        return false;
+    } finally {
+        gstzenMasterLoading = false;
+    }
+}
+
+/**
+ * Recursively search for HSN data in a parsed JSON object
+ */
+function findHSNDataInObject(obj) {
+    if (!obj || typeof obj !== 'object') return null;
+    if (Array.isArray(obj)) {
+        const firstItem = obj[0];
+        if (firstItem && (firstItem.code || firstItem.hsnCode || firstItem.hsn_code || firstItem.hsn)) {
+            return obj.map(item => ({
+                code: String(item.code || item.hsnCode || item.hsn_code || item.hsn || '').replace(/[^0-9]/g, ''),
+                description: item.description || item.desc || item.name || item.hsnDescription || '',
+                gstRate: item.gstRate || item.rate || item.gst_rate || item.taxRate || item.gst || '',
+                chapter: String(item.code || item.hsnCode || item.hsn_code || item.hsn || '').substring(0, 2)
+            })).filter(item => item.code.length >= 4);
+        }
+        for (const item of obj) {
+            const found = findHSNDataInObject(item);
+            if (found) return found;
+        }
+    } else {
+        for (const [key, value] of Object.entries(obj)) {
+            if (key.toLowerCase().includes('hsn') || key.toLowerCase().includes('hs_code') || key.toLowerCase().includes('master') || key.toLowerCase().includes('data')) {
+                const found = findHSNDataInObject(value);
+                if (found) return found;
+            }
+            const found = findHSNDataInObject(value);
+            if (found) return found;
+        }
+    }
+    return null;
+}
+
+/**
+ * Search HS codes from cached master data
+ */
+function searchGSTZenMasterData(query, maxResults = 20) {
+    if (!gstzenMasterLoaded || gstzenMasterCache.size === 0) return [];
+    const queryLower = query.toLowerCase().trim();
+    const results = [];
+    for (const [chapter, codes] of gstzenMasterCache) {
+        for (const item of codes) {
+            const codeStr = String(item.code);
+            const descLower = (item.description || '').toLowerCase();
+            const gstRateStr = (item.gstRate || '').toLowerCase();
+            let score = 0;
+            if (codeStr === queryLower || codeStr.startsWith(queryLower)) score += 1000;
+            else if (codeStr.includes(queryLower)) score += 100;
+            else if (descLower.includes(queryLower)) score += 50;
+            else if (gstRateStr && gstRateStr.includes(queryLower)) score += 20;
+            else {
+                const queryWords = queryLower.split(/\s+/).filter(w => w.length > 2);
+                for (const word of queryWords) if (descLower.includes(word)) score += 10;
+            }
+            if (score > 0) results.push({ ...item, score });
+        }
+    }
+    results.sort((a, b) => b.score - a.score);
+    return results.slice(0, maxResults).map(({score, ...item}) => item);
+}
+
+/**
+ * Get HS code details from master data
+ */
+function getGSTZenHSNDetails(hsnCode) {
+    if (!gstzenMasterLoaded) return null;
+    const cleanCode = String(hsnCode).replace(/[^0-9]/g, '');
+    const chapter = cleanCode.substring(0, 2);
+    const chapterCodes = gstzenMasterCache.get(chapter);
+    if (!chapterCodes) return null;
+    const exact = chapterCodes.find(c => String(c.code).replace(/[^0-9]/g, '') === cleanCode);
+    if (exact) return exact;
+    const prefix = chapterCodes.find(c => String(c.code).startsWith(cleanCode));
+    if (prefix) return prefix;
+    return null;
+}
+
+/**
+ * Auto-fetch best HS code for a product title using GSTZen master data
+ */
+async function autoFetchHSCodeFromGSTZen(productTitle) {
+    if (!ENABLE_GSTZEN_VALIDATOR) {
+        return { success: false, error: 'GSTZen not configured' };
+    }
+    if (!gstzenMasterLoaded) await fetchGSTZenHSNMasterData();
+    if (!gstzenMasterLoaded) {
+        return { success: false, error: 'Failed to load GSTZen master data' };
+    }
+    const keywords = extractKeywords(productTitle);
+    console.log(`GSTZen auto-fetch: searching with keywords: ${keywords.join(', ')}`);
+    let bestMatch = null;
+    let bestScore = 0;
+    for (const keyword of keywords) {
+        const results = searchGSTZenMasterData(keyword, 5);
+        if (results.length > 0) {
+            const top = results[0];
+            if (top.score > bestScore) { bestScore = top.score; bestMatch = top; }
+        }
+    }
+    if (!bestMatch) {
+        const results = searchGSTZenMasterData(productTitle, 5);
+        if (results.length > 0) { bestMatch = results[0]; bestScore = bestMatch.score || 10; }
+    }
+    if (bestMatch) {
+        console.log(`GSTZen auto-fetch found: ${bestMatch.code} - ${bestMatch.description} (score: ${bestScore})`);
+        return {
+            success: true,
+            hsCode: bestMatch.code,
+            description: bestMatch.description,
+            gstRate: bestMatch.gstRate,
+            source: 'GSTZen Master Data',
+            confidence: Math.min(bestScore / 10, 100)
+        };
+    }
+    return { success: false, error: 'No matching HS code found in GSTZen master data' };
+}
+
 function isDecisionModel(model) {
     if (!model) return false;
     const m = model.toLowerCase();
@@ -1069,6 +1261,62 @@ app.post('/api/validate-hsn', async (req, res) => {
         res.json({ success: true, data: result });
     } catch (e) {
         console.error('HSN validation error:', e.message);
+        res.status(500).json({ error: e.message });
+    }
+});
+
+// ── Auto-fetch HS Code from GSTZen Master Data ──
+// POST /api/auto-fetch-hsn with { "productTitle": "Society Tea Leaf Tea 1.25 kg" }
+app.post('/api/auto-fetch-hsn', async (req, res) => {
+    if (!ENABLE_GSTZEN_VALIDATOR) {
+        return res.status(503).json({
+            error: 'GSTZen not enabled. Set ENABLE_GSTZEN_VALIDATOR=true with valid credentials.'
+        });
+    }
+
+    const { productTitle } = req.body;
+
+    if (!productTitle) {
+        return res.status(400).json({ error: 'productTitle is required in request body' });
+    }
+
+    try {
+        const result = await autoFetchHSCodeFromGSTZen(productTitle);
+        if (result.success) {
+            res.json({ success: true, data: result });
+        } else {
+            res.status(404).json({ success: false, error: result.error });
+        }
+    } catch (e) {
+        console.error('Auto-fetch HSN error:', e.message);
+        res.status(500).json({ error: e.message });
+    }
+});
+
+// ── Search GSTZen Master Data ──
+// POST /api/search-gstzen-master with { "query": "tea" }
+app.post('/api/search-gstzen-master', async (req, res) => {
+    if (!ENABLE_GSTZEN_VALIDATOR) {
+        return res.status(503).json({
+            error: 'GSTZen not enabled. Set ENABLE_GSTZEN_VALIDATOR=true with valid credentials.'
+        });
+    }
+
+    const { query } = req.body;
+
+    if (!query) {
+        return res.status(400).json({ error: 'query is required in request body' });
+    }
+
+    try {
+        if (!gstzenMasterLoaded) await fetchGSTZenHSNMasterData();
+        if (!gstzenMasterLoaded) {
+            return res.status(503).json({ error: 'Failed to load GSTZen master data' });
+        }
+        const results = searchGSTZenMasterData(query, 50);
+        res.json({ success: true, count: results.length, data: results });
+    } catch (e) {
+        console.error('Search GSTZen master error:', e.message);
         res.status(500).json({ error: e.message });
     }
 });
