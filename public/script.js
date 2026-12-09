@@ -1,22 +1,207 @@
 document.addEventListener('DOMContentLoaded', () => {
     const form = document.getElementById('classify-form');
     const textarea = document.getElementById('product-titles');
+    const destination = document.getElementById('destination');
+    // ISO 3166-1 destinations, excluding India (the country of export).
+    const codes = 'AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW'.split(' ');
+    const names = new Intl.DisplayNames(['en'], { type: 'region' });
+    codes.map(code => new Option(names.of(code), code))
+        .sort((a, b) => a.text.localeCompare(b.text, 'en'))
+        .forEach(option => destination.add(option));
     const submitBtn = document.getElementById('submit-btn');
-    const btnText = submitBtn.querySelector('.btn-text');
+    const btnText = submitBtn.querySelector('.btn-label');
     const spinner = submitBtn.querySelector('.spinner');
     
     const resultsPanel = document.getElementById('results-panel');
     const resultsBody = document.getElementById('results-body');
 
+    // ── CSV Upload Elements ──
+    const csvFileInput = document.getElementById('csv-file-input');
+    const csvUploadArea = document.getElementById('csv-upload-area');
+    const csvPreview = document.getElementById('csv-preview');
+    const csvPreviewCount = document.getElementById('csv-preview-count');
+    const csvPreviewList = document.getElementById('csv-preview-list');
+    const csvClearBtn = document.getElementById('csv-clear-btn');
+    const inputTabs = document.querySelectorAll('.input-tab');
+    const inputPanels = document.querySelectorAll('.input-method-panel');
+
+    let csvItems = [];
+
+    // ── CSV Parsing ──
+    function parseCSV(text) {
+        const lines = text.trim().split('\n').filter(line => line.trim());
+        if (lines.length === 0) return [];
+        
+        // Parse header
+        const headers = parseCSVLine(lines[0]).map(h => h.toLowerCase().trim());
+        
+        // Find product title column (case-insensitive)
+        const titleColumnNames = ['product_title', 'title', 'product', 'name', 'item', 'description'];
+        let titleColIndex = -1;
+        for (const name of titleColumnNames) {
+            titleColIndex = headers.indexOf(name);
+            if (titleColIndex !== -1) break;
+        }
+        
+        // If no known column found, use first column
+        if (titleColIndex === -1) titleColIndex = 0;
+        
+        // Parse data rows
+        const items = [];
+        for (let i = 1; i < lines.length; i++) {
+            const cols = parseCSVLine(lines[i]);
+            if (cols.length > titleColIndex && cols[titleColIndex].trim()) {
+                items.push(cols[titleColIndex].trim());
+            }
+        }
+        return items;
+    }
+
+    function parseCSVLine(line) {
+        const result = [];
+        let current = '';
+        let inQuotes = false;
+        
+        for (let i = 0; i < line.length; i++) {
+            const char = line[i];
+            const nextChar = line[i + 1];
+            
+            if (char === '"') {
+                if (inQuotes && nextChar === '"') {
+                    current += '"';
+                    i++; // Skip next quote
+                } else {
+                    inQuotes = !inQuotes;
+                }
+            } else if (char === ',' && !inQuotes) {
+                result.push(current);
+                current = '';
+            } else {
+                current += char;
+            }
+        }
+        result.push(current);
+        return result;
+    }
+
+    // ── Render CSV Preview ──
+    function renderCSVPreview(items) {
+        csvPreviewCount.textContent = `${items.length} item${items.length !== 1 ? 's' : ''}`;
+        csvPreviewList.innerHTML = items.slice(0, 50).map((item, idx) => 
+            `<div class="csv-preview-item">${idx + 1}. ${escapeHTML(item)}</div>`
+        ).join('');
+        if (items.length > 50) {
+            csvPreviewList.innerHTML += `<div class="csv-preview-item" style="color: var(--text-muted); font-style: italic;">... and ${items.length - 50} more items</div>`;
+        }
+        csvPreview.classList.remove('hidden');
+        csvUploadArea.classList.add('hidden');
+    }
+
+    // ── Clear CSV ──
+    function clearCSV() {
+        csvItems = [];
+        csvFileInput.value = '';
+        csvPreview.classList.add('hidden');
+        csvUploadArea.classList.remove('hidden');
+    }
+
+    // ── Tab Switching ──
+    inputTabs.forEach(tab => {
+        tab.addEventListener('click', () => {
+            const method = tab.dataset.method;
+            
+            inputTabs.forEach(t => t.classList.remove('active'));
+            inputPanels.forEach(p => p.classList.remove('active'));
+            
+            tab.classList.add('active');
+            document.querySelector(`.input-method-panel[data-method="${method}"]`).classList.add('active');
+        });
+    });
+
+    // ── Drag and Drop ──
+    ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+        csvUploadArea.addEventListener(eventName, preventDefaults, false);
+        document.body.addEventListener(eventName, preventDefaults, false);
+    });
+
+    function preventDefaults(e) {
+        e.preventDefault();
+        e.stopPropagation();
+    }
+
+    ['dragenter', 'dragover'].forEach(eventName => {
+        csvUploadArea.addEventListener(eventName, () => csvUploadArea.classList.add('drag-over'), false);
+    });
+
+    ['dragleave', 'drop'].forEach(eventName => {
+        csvUploadArea.addEventListener(eventName, () => csvUploadArea.classList.remove('drag-over'), false);
+    });
+
+    csvUploadArea.addEventListener('drop', (e) => {
+        const dt = e.dataTransfer;
+        const files = dt.files;
+        if (files.length > 0) handleCSVFile(files[0]);
+    }, false);
+
+    // ── File Input ──
+    csvFileInput.addEventListener('change', (e) => {
+        if (e.target.files.length > 0) handleCSVFile(e.target.files[0]);
+    });
+
+    function handleCSVFile(file) {
+        if (!file.name.toLowerCase().endsWith('.csv')) {
+            alert('Please select a CSV file.');
+            return;
+        }
+        
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            try {
+                const items = parseCSV(e.target.result);
+                if (items.length === 0) {
+                    alert('No valid product titles found in CSV. Ensure it has a column named "product_title", "title", "product", or "name".');
+                    return;
+                }
+                csvItems = items;
+                renderCSVPreview(items);
+                
+                // Auto-switch to CSV tab if on textarea tab
+                const csvTab = document.querySelector('.input-tab[data-method="csv"]');
+                if (!csvTab.classList.contains('active')) {
+                    csvTab.click();
+                }
+            } catch (err) {
+                console.error('CSV parse error:', err);
+                alert('Error parsing CSV file: ' + err.message);
+            }
+        };
+        reader.readAsText(file);
+    }
+
+    // ── Clear Button ──
+    csvClearBtn.addEventListener('click', clearCSV);
+
     form.addEventListener('submit', async (e) => {
         e.preventDefault();
         
-        const text = textarea.value.trim();
-        if (!text) return;
-
-        // Split by newlines and remove empty lines
-        const items = text.split('\n').map(s => s.trim()).filter(s => s.length > 0);
-        if (items.length === 0) return;
+        const destinationName = destination.value ? destination.selectedOptions[0].text : 'Not selected';
+        
+        // Get items from active input method
+        const activeTab = document.querySelector('.input-tab.active');
+        const activeMethod = activeTab ? activeTab.dataset.method : 'textarea';
+        
+        let items = [];
+        if (activeMethod === 'csv') {
+            items = csvItems;
+        } else {
+            const text = textarea.value.trim();
+            items = text.split('\n').map(s => s.trim()).filter(s => s.length > 0);
+        }
+        
+        if (items.length === 0) {
+            alert('Please enter product titles or upload a CSV file with product data.');
+            return;
+        }
 
         // UI Reset
         submitBtn.disabled = true;
@@ -31,10 +216,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const tr = document.createElement('tr');
             tr.innerHTML = `
                 <td>${escapeHTML(item)}</td>
+                <td>${escapeHTML(destinationName)}</td>
                 <td class="col-refined">-</td>
-                <td class="col-hscode">-</td>
                 <td class="col-desc">-</td>
-                <td class="col-rate">-</td>
                 <td class="col-itc">-</td>
                 <td class="col-itcdesc">-</td>
                 <td class="col-policy">-</td>
@@ -58,6 +242,7 @@ document.addEventListener('DOMContentLoaded', () => {
         let completedCount = 0;
         let successCount = 0;
         let errorCount = 0;
+        let detailCount = 0;
         const totalItems = items.length;
         const startTime = Date.now();
 
@@ -71,7 +256,7 @@ document.addEventListener('DOMContentLoaded', () => {
             progressBarFill.style.width = `${pct}%`;
             const elapsedSec = (Date.now() - startTime) / 1000;
             const rate = elapsedSec > 0.5 ? (completedCount / elapsedSec).toFixed(1) : '0';
-            progressText.textContent = `Processed: ${completedCount} / ${totalItems} (${pct}%) • Success: ${successCount} • Errors: ${errorCount}`;
+            progressText.textContent = `Processed: ${completedCount} / ${totalItems} (${pct}%) • Success: ${successCount} • Needs detail: ${detailCount} • Errors: ${errorCount}`;
             progressSpeed.textContent = `Speed: ${rate} items/sec`;
         }
 
@@ -114,6 +299,12 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 }
 
+                if (response.status === 422) {
+                    statusCell.innerHTML = '<span class="status-badge status-pending">Needs detail</span>';
+                    row.querySelector('.col-desc').textContent = data.error;
+                    detailCount++;
+                    return;
+                }
                 if (!response.ok) {
                     const errMsg = data.details || data.error || `Server error ${response.status}`;
                     throw new Error(errMsg);
@@ -121,9 +312,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 
                 if (data.data) {
                     row.querySelector('.col-refined').textContent = data.data.productName || 'N/A';
-                    row.querySelector('.col-hscode').textContent = data.data.hsCode || 'N/A';
+                    if (data.data.listing) {
+                        const { title, details } = data.data.listing;
+                        row.querySelector('.col-refined').textContent = `${title} — ${details ? 'Image observation: ' + details : 'Listing title only'}`;
+                    }
                     row.querySelector('.col-desc').textContent = data.data.articleDescription || 'N/A';
-                    row.querySelector('.col-rate').textContent = data.data.dutyRate || 'N/A';
                     if (data.data.india) {
                         row.querySelector('.col-itc').textContent = data.data.india.itcCode || 'N/A';
                         row.querySelector('.col-itcdesc').textContent = data.data.india.itcDesc || 'N/A';
@@ -197,10 +390,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
 
-            let csvContent = "Original Title,Refined Name,US HS Code,Article Description,US Duty Rate,ITC-HS Code,India Description,Import Policy,India BCD,Status\n";
+            let csvContent = "Original Title,Export Destination,Refined Name,Article Description,ITC-HS Code,India Description,India Import Policy,India BCD,Status\n";
 
             rows.forEach(row => {
-                const cols = Array.from(row.querySelectorAll('td')).map(td => {
+                const cols = Array.from(row.querySelectorAll('td:not(.col-actions)')).map(td => {
                     let text = td.innerText.replace(/"/g, '""'); // escape quotes
                     return `"${text}"`; // wrap in quotes to handle commas
                 });

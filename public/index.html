@@ -3,81 +3,203 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>HS Code Classification</title>
-    <!-- Use Google Fonts (Inter) -->
+    <title>HS Code Classification | Professional Edition</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=2.2">
+    <link rel="stylesheet" href="style.css?v=2.4">
 </head>
 <body>
-    <div class="background-effect"></div>
-    <div class="container">
-        <header>
-            <div class="header-top">
-                <h1>Global Customs Classification</h1>
-                <div class="system-status">
-                    <div id="status-server" class="api-status checking" title="Render Server">
-                        <span class="status-dot"></span> <span class="status-text">Server</span>
+    <div class="page-background"></div>
+
+    <div class="page-container">
+        <header class="main-header">
+            <div class="header-content">
+                <div class="logo">
+                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
+                        <path d="M2 17l10 5 10-5"></path>
+                        <path d="M2 12l10 5 10-5"></path>
+                    </svg>
+                    <span>HS Code Classifier</span>
+                </div>
+                <nav class="header-nav">
+                    <a href="#" class="header-nav-item">Features</a>
+                    <a href="#" class="header-nav-item">Docs</a>
+                    <a href="#" class="header-nav-item">Pricing</a>
+                </nav>
+            </div>
+            <div class="header-actions">
+                <div class="api-status-bar">
+                    <div id="status-server" class="api-status-item api-status checking" title="Server Status">
+                        <span class="status-dot"></span>
+                        <span class="status-text">Server</span>
                     </div>
-                    <div id="status-brain" class="api-status checking" title="AI Brain (Hugging Face Qwen3.8 / OpenRouter)">
-                        <span class="status-dot"></span> <span class="status-text" id="brain-label">AI Brain</span>
+                    <div id="status-brain" class="api-status-item api-status checking" title="AI Brain (Hugging Face Qwen3.8 / OpenRouter)">
+                        <span class="status-dot"></span>
+                        <span class="status-text" id="brain-label">AI Brain</span>
                     </div>
-                    <div id="status-usitc" class="api-status disabled" title="HTSC Dataweb API (Turned Off)">
-                        <span class="status-dot"></span> <span class="status-text">HTSC: Off</span>
+                    <div id="status-usitc" class="api-status-item api-status disabled" title="HTSC Dataweb API (Turned Off)">
+                        <span class="status-dot"></span>
+                        <span class="status-text">HTSC: Off</span>
                     </div>
-                    <div id="status-icegate" class="api-status checking" title="ICEGate India (Active)">
-                        <span class="status-dot"></span> <span class="status-text">ICEGate</span>
+                    <div id="status-icegate" class="api-status-item api-status checking" title="ICEGate India (Active)">
+                        <span class="status-dot"></span>
+                        <span class="status-text">ICEGate</span>
                     </div>
                 </div>
             </div>
-            <p>Paste multiple product titles (one per line) below to dynamically assign accurate 8-digit HS Codes via ICEGate & AI Brain.</p>
         </header>
 
-        <main>
-            <div class="glass-panel form-panel">
-                <form id="classify-form">
-                    <div class="form-group">
-                        <label for="product-titles">Product Descriptions</label>
-                        <textarea id="product-titles" name="product-titles" placeholder="Sony Alpha a7 III Mirrorless Camera with 28-70mm Lens&#10;CELLO Aurum Luxury Inner Stainless Steel Insulated Hot-Pot..." required></textarea>
+        <main class="main-content">
+            <div class="welcome-section">
+                <div class="welcome-icon">
+                    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
+                        <path d="M2 17l10 5 10-5"></path>
+                        <path d="M2 12l10 5 10-5"></path>
+                    </svg>
+                </div>
+                <h2>Accurate 8-digit HS Code Classification</h2>
+                <p class="welcome-desc">Paste product titles, Amazon ASINs, or Amazon / BuyHatke links via ICEGate &amp; AI.</p>
+                <div class="welcome-features">
+                    <div class="feature-item">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                            <path d="M7 11h"></path>
+                            <path d="M12 11h8"></path>
+                            <path d="M17 11h"></path>
+                        </svg>
+                        <span>Auto-fetch titles and links</span>
                     </div>
-                    <button type="submit" id="submit-btn">
-                        <span class="btn-text">Classify Items</span>
-                        <span class="spinner hidden"></span>
-                    </button>
-                </form>
+                    <div class="feature-item">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="12" cy="12" r="10"></circle>
+                            <path d="M8 14s1.5 2 4 2 4-2 4-2"></path>
+                            <line x1="9" y1="9" x2="9.01" y2="9"></line>
+                            <line x1="15" y1="9" x2="15.01" y2="9"></line>
+                        </svg>
+                        <span>AI-powered 8-digit HS code assignment via ICEGate</span>
+                    </div>
+                    <div class="feature-item">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                            <path d="M7 11h"></path>
+                            <path d="M12 11h8"></path>
+                            <path d="M17 11h"></path>
+                        </svg>
+                        <span>India import duty, policy, and BCD information</span>
+                    </div>
+                </div>
             </div>
 
-            <div class="glass-panel results-panel hidden" id="results-panel">
-                <div class="results-header">
+            <section class="classify-section">
+                <div class="section-header">
+                    <h3>Classify Items</h3>
+                    <div class="section-badge">Supports bulk processing</div>
+                </div>
+                <p class="section-subtext">Enter up to 1000 items for batch processing. Each item on a new line.</p>
+
+                <form id="classify-form" class="classify-form">
+                    <div class="form-control-group">
+                        <label for="destination" class="form-label">Export destination (from India)</label>
+                        <select id="destination" class="form-select" aria-describedby="destination-help">
+                            <option value="">-- Select destination country --</option>
+                        </select>
+                        <small id="destination-help" class="form-help">Applies to every item in this batch. Duty and policy shown are for imports into the selected destination, not India.</small>
+                    </div>
+
+                    <div class="form-control-group">
+                        <label for="product-titles" class="form-label">Product titles, ASINs, or links</label>
+                        <div class="input-methods">
+                            <div class="input-method-tabs">
+                                <button type="button" class="input-tab active" data-method="textarea">Paste Text</button>
+                                <button type="button" class="input-tab" data-method="csv">Upload CSV</button>
+                            </div>
+                            <div class="input-method-panel active" data-method="textarea">
+                                <textarea id="product-titles" class="form-textarea" name="product-titles" placeholder="iron plant stand metal floor display
+B0FLPB5569
+https://www.amazon.in/dp/B0FLPB5569
+https://buyhatke.com/amazon-dot-key-barrier-repair-moisturizer-..." required aria-label="Product titles, ASINs, or links"></textarea>
+                                <p class="textarea-hint">One item per line. Supports product titles, Amazon ASINs (e.g., B0FLPB5569), and Amazon / BuyHatke product links.</p>
+                            </div>
+                            <div class="input-method-panel" data-method="csv">
+                                <div class="csv-upload-area" id="csv-upload-area">
+                                    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="margin-bottom: 1rem; color: var(--text-muted);">
+                                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                        <polyline points="17 8 12 3 7 8"></polyline>
+                                        <line x1="12" y1="3" x2="12" y2="15"></line>
+                                    </svg>
+                                    <p class="csv-upload-text">Drag & drop a CSV file here, or click to browse</p>
+                                    <p class="csv-upload-hint">CSV must have a column named <code>product_title</code>, <code>title</code>, <code>product</code>, or <code>name</code> (case-insensitive)</p>
+                                    <input type="file" id="csv-file-input" accept=".csv" class="csv-file-input" aria-label="Upload CSV file">
+                                </div>
+                                <div class="csv-preview hidden" id="csv-preview">
+                                    <div class="csv-preview-header">
+                                        <span class="csv-preview-count" id="csv-preview-count">0 items</span>
+                                        <button type="button" class="csv-clear-btn" id="csv-clear-btn">Clear</button>
+                                    </div>
+                                    <div class="csv-preview-list" id="csv-preview-list"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="submit" id="submit-btn" class="primary-btn">
+                            <span class="btn-label">Classify Items</span>
+                            <span class="btn-spinner spinner hidden"></span>
+                        </button>
+                    </div>
+                </form>
+
+                <div class="results-summary hidden" id="results-summary">
+                    <div class="summary-content">
+                        <span class="summary-count" id="summary-total">0</span> items processed
+                        <span class="summary-breakdown">
+                            <span class="success-badge" id="summary-success">0</span> success
+                            <span class="pending-badge" id="summary-detail">0</span> needs detail
+                            <span class="error-badge" id="summary-error">0</span> errors
+                        </span>
+                    </div>
+                </div>
+            </section>
+
+            <section class="results-section" id="results-panel">
+                <div class="section-header">
                     <h2>Classification Results</h2>
-                    <button type="button" id="download-btn" class="secondary-btn">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 8px;"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                    <button type="button" id="download-btn" class="secondary-download-btn">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right: 8px;">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                            <polyline points="7 10 12 15 17 10"></polyline>
+                            <line x1="12" y1="3" x2="12" y2="15"></line>
+                        </svg>
                         Download CSV
                     </button>
                 </div>
+
                 <div id="progress-container" class="progress-container hidden">
                     <div class="progress-bar-wrapper">
                         <div id="progress-bar-fill" class="progress-bar-fill" style="width: 0%"></div>
                     </div>
                     <div class="progress-stats">
-                        <span id="progress-text">Processing: 0 / 0</span>
+                        <span id="progress-text">Processing: 0 / 0 (0%)</span>
                         <span id="progress-speed">Speed: 0 items/s</span>
                         <button type="button" id="stop-btn" class="stop-btn hidden">Stop Processing</button>
                     </div>
                 </div>
-                <div class="table-container">
-                    <table id="results-table">
+
+                <div class="table-wrapper">
+                    <table>
                         <thead>
                             <tr>
                                 <th>Original Title</th>
+                                <th>Export Destination</th>
                                 <th>Refined Name</th>
-                                <th>US HS Code</th>
                                 <th>Article Description</th>
-                                <th>US Duty Rate</th>
                                 <th>ITC-HS Code</th>
                                 <th>India Description</th>
-                                <th>Import Policy</th>
+                                <th>India Import Policy</th>
                                 <th>India BCD</th>
                                 <th>Status</th>
                                 <th>Actions</th>
@@ -88,31 +210,31 @@
                         </tbody>
                     </table>
                 </div>
-            </div>
+            </section>
         </main>
-    </div>
 
-    <!-- Teach Modal -->
-    <div id="teach-modal" class="modal hidden">
-        <div class="modal-content glass-panel">
-            <span class="close-btn" id="close-modal">&times;</span>
-            <h2>Teach the AI</h2>
-            <p>Manually correct the HS code for this product. The system will remember this for future searches.</p>
-            <form id="teach-form">
-                <input type="hidden" id="teach-original-title">
-                <div class="form-group">
-                    <label>Product Title:</label>
-                    <div id="teach-display-title" class="static-text"></div>
-                </div>
-                <div class="form-group">
-                    <label for="teach-hs-code">Correct 8-digit HS Code:</label>
-                    <input type="text" id="teach-hs-code" placeholder="e.g. 33051000" required pattern="[\d\.]{4,12}">
-                </div>
-                <button type="submit" id="teach-submit-btn">Save Correction</button>
-            </form>
+        <!-- Teach Modal -->
+        <div id="teach-modal" class="modal-hidden">
+            <div class="modal-content glass-panel">
+                <span class="close-btn" id="close-modal">&times;</span>
+                <h2>Teach the AI</h2>
+                <p>Manually correct the HS code for this product. The system will remember this for future searches.</p>
+                <form id="teach-form">
+                    <input type="hidden" id="teach-original-title">
+                    <div class="form-group">
+                        <label>Product Title:</label>
+                        <div id="teach-display-title" class="static-text"></div>
+                    </div>
+                    <div class="form-group">
+                        <label for="teach-hs-code">Correct HS Code:</label>
+                        <input type="text" id="teach-hs-code" placeholder="e.g. 33051000" required pattern="[\d\.]{4,12}">
+                    </div>
+                    <button type="submit" id="teach-submit-btn">Save Correction</button>
+                </form>
+            </div>
         </div>
     </div>
 
-    <script src="script.js?v=2.2"></script>
+    <script src="script.js?v=2.4"></script>
 </body>
 </html>
