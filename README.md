@@ -18,6 +18,9 @@ Find your API key next to your GSTZen profile page and add it to `.env`:
 ```
 ENABLE_GSTZEN_VALIDATOR=true
 GSTZEN_API_TOKEN=your_gstzen_api_key
+
+# (Alternative variable name — same key, either one works:)
+# GSTZEN_CSRF_TOKEN=your_gstzen_api_key
 ```
 
 Endpoints:

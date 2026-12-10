@@ -58,7 +58,9 @@ const USITC_TOKEN = process.env.USITC_TOKEN;
 // ── HSN Code Validator (GSTZen) ──
 // Uses official Token-based API: https://my.gstzen.in/api/hsn-code-validator-api/
 const GSTZEN_HSN_VALIDATOR_URL = 'https://my.gstzen.in/api/hsn-code-validator-api/';
-const GSTZEN_API_TOKEN = process.env.GSTZEN_API_TOKEN || '';
+// Primary name is GSTZEN_API_TOKEN. Fall back to the older GSTZEN_CSRF_TOKEN name
+// so existing .env files keep working without a rename (the value is the same API key).
+const GSTZEN_API_TOKEN = (process.env.GSTZEN_API_TOKEN || process.env.GSTZEN_CSRF_TOKEN || '').replace(/['"]/g, '').trim();
 const ENABLE_GSTZEN_VALIDATOR = process.env.ENABLE_GSTZEN_VALIDATOR === 'true' && !!GSTZEN_API_TOKEN;
 
 // ── HTSC / USITC Switch ──
@@ -1244,7 +1246,7 @@ app.get('/api/ping', (req, res) => {
 app.post('/api/validate-hsn', async (req, res) => {
     if (!ENABLE_GSTZEN_VALIDATOR) {
         return res.status(503).json({
-            error: 'GSTZen validator not enabled. Set ENABLE_GSTZEN_VALIDATOR=true and GSTZEN_API_TOKEN=<key from your GSTZen profile>.'
+            error: 'GSTZen validator not enabled. Set ENABLE_GSTZEN_VALIDATOR=true and GSTZEN_API_TOKEN=<key from your GSTZen profile> (or GSTZEN_CSRF_TOKEN).'
         });
     }
 
