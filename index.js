@@ -650,6 +650,18 @@ const HTS_TAXONOMY_RULES = [
         ]
     },
     {
+        category: "Razors & Razor Blades",
+        pattern: /\b(razor|razor\s*blades?|cartridge\s*razor|safety\s*razor|manual\s*razor|cartridge\s*refills?|blade\s*cartridges?)\b/i,
+        headings: ["8212"],
+        allowedChapters: ["82"],
+        keywords: ["razors and razor blades", "safety razor", "razor blades"],
+        fallbackCandidates: [
+            { code: "82121000", desc: "Razors" },
+            { code: "82122000", desc: "Razor blades" },
+            { code: "82129000", desc: "Other" }
+        ]
+    },
+    {
         category: "Bedding & Home Textiles",
         pattern: /\b(bedsheet|bed\s*sheet|bedding|pillow|pillowcase|blanket|duvet|towel|bath\s*towel|curtain)\b/i,
         headings: ["6302", "9404", "6303"],
@@ -781,31 +793,103 @@ async function extractAiHeadings(title) {
             messages: [
                 {
                     role: 'system',
-                    content: 'You are an expert customs broker helping Indian exporters. Given a product title (even if short or vague), return a JSON object with:\n1. "refinedName": clean customs product description assuming the most common commercial meaning (string)\n2. "headings": array of 2-4 most likely 4-digit HS heading numbers (e.g. ["9403", "7326"])\n3. "allowedChapters": array of 2-digit HS chapters (e.g. ["94", "73"])\nFor ambiguous short titles like "iron stand", prefer metal household/furniture stands (not food).\nReturn ONLY valid JSON.'
+                    content: 'You are an expert customs broker helping Indian exporters. Given a product title (even if short or vague), return a JSON object with:\n1. "refinedName": clean customs product description assuming the most common commercial meaning (string)\n2. "headings": array of 2-4 most likely 4-digit HS heading numbers (e.g. ["9403", "7326"])\n3. "allowedChapters": array of 2-digit HS chapters (e.g. ["94", "73"])\nFor ambiguous short titles like "iron stand", prefer metal household/furniture stands (not food).\nCRITICAL: Output the JSON object ONLY. No reasoning, no prose, no explanation before or after. Start your reply with { and end with }. Example: {"refinedName":"Manual safety razor","headings":["8212"],"allowedChapters":["82"]}'
                 },
                 { role: 'user', content: title }
             ],
             temperature: 0,
-            max_tokens: 180
+            max_tokens: 700
         });
 
-        const jsonMatch = raw.match(/\{[\s\S]*\}/);
-        if (jsonMatch) {
-            const parsed = JSON.parse(jsonMatch[0]);
-            if (Array.isArray(parsed.headings)) {
-                parsed.headings = parsed.headings.map(h => String(h).replace(/\D/g, '').substring(0, 4)).filter(h => h.length === 4);
+        // Reasoning models (e.g. nemotron) may emit prose reasoning around the
+        // JSON, or run out of tokens before finishing it. Find the LAST balanced
+        // {...} object instead of the first greedy match.
+        const parsed = parseJsonObjectLoose(raw);
+
+        if (parsed && typeof parsed === 'object') {
+            const normalized = {
+                refinedName: typeof parsed.refinedName === 'string' && parsed.refinedName.trim()
+                    ? parsed.refinedName.trim()
+                    : cleanCustomsTitle(title),
+                headings: [],
+                allowedChapters: []
+            };
+            const rawHeadings = parsed.headings || parsed.heading || parsed.HSHeadings || parsed.codes || [];
+            normalized.headings = [...new Set(
+                (Array.isArray(rawHeadings) ? rawHeadings : [rawHeadings])
+                    .map(h => String(h).replace(/[^0-9]/g, '').substring(0, 4))
+                    .filter(h => h.length === 4)
+            )].slice(0, 4);
+            const rawChapters = parsed.allowedChapters || parsed.chapters || parsed.Chapter || [];
+            normalized.allowedChapters = [...new Set(
+                (Array.isArray(rawChapters) ? rawChapters : [rawChapters])
+                    .map(c => String(c).replace(/[^0-9]/g, '').padStart(2, '0').substring(0, 2))
+                    .filter(c => c.length === 2)
+            )];
+            // Derive chapters from headings when the chapter list is missing/empty
+            if (normalized.allowedChapters.length === 0 && normalized.headings.length > 0) {
+                normalized.allowedChapters = [...new Set(normalized.headings.map(h => h.substring(0, 2)))];
             }
-            if (Array.isArray(parsed.allowedChapters)) {
-                parsed.allowedChapters = parsed.allowedChapters.map(c => String(c).replace(/\D/g, '').padStart(2, '0').substring(0, 2));
-            }
-            aiHeadingCache.set(cacheKey, parsed);
-            return parsed;
+            aiHeadingCache.set(cacheKey, normalized);
+            return normalized;
+        }
+
+        // No (parseable) JSON at all: rescue headings/chapters mentioned in prose reasoning.
+        const rescued = heuristicHeadingsFromText(raw) || heuristicHeadingsForTitle(title);
+        if (rescued) {
+            aiHeadingCache.set(cacheKey, rescued);
+            return rescued;
         }
     } catch (e) {
         console.warn('extractAiHeadings error:', e.message);
     }
 
+    // Never hard-fail a well-named product: fall back to keyword heuristics
+    // before the caller gives up and asks the user for more detail.
+    const fallback = heuristicHeadingsForTitle(title);
+    if (fallback) aiHeadingCache.set(cacheKey, fallback);
+    return fallback;
+}
+
+/**
+ * Parse the last balanced {...} JSON object from model output that may
+ * contain reasoning prose before/after it. Returns null when nothing parses.
+ */
+function parseJsonObjectLoose(raw) {
+    if (!raw) return null;
+    const starts = [];
+    for (let i = 0; i < raw.length; i++) if (raw[i] === '{') starts.push(i);
+    for (let s = starts.length - 1; s >= 0; s--) {
+        let depth = 0, inStr = false, esc = false, end = -1;
+        for (let i = starts[s]; i < raw.length; i++) {
+            const ch = raw[i];
+            if (inStr) {
+                if (esc) esc = false;
+                else if (ch === '\\') esc = true;
+                else if (ch === '"') inStr = false;
+            } else if (ch === '"') inStr = true;
+            else if (ch === '{') depth++;
+            else if (ch === '}') { depth--; if (depth === 0) { end = i; break; } }
+        }
+        if (end === -1) continue;
+        try {
+            const obj = JSON.parse(raw.slice(starts[s], end + 1));
+            if (obj && typeof obj === 'object') return obj;
+        } catch { /* try an earlier candidate */ }
+    }
     return null;
+}
+
+/**
+ * Last-resort: pull 4-digit HS headings / 2-digit chapters out of free-text
+ * reasoning (e.g. "The HS code for razors is typically 8212 ... Chapter 82").
+ */
+function heuristicHeadingsFromText(text) {
+    if (!text) return null;
+    const headings = [...new Set((text.match(/\b\d{4}\b/g) || []).filter(h => h !== '1000' && h !== '2019' && h !== '2020'))].slice(0, 4);
+    if (headings.length === 0) return null;
+    const chapters = [...new Set(headings.map(h => h.substring(0, 2)))];
+    return { refinedName: null, headings, allowedChapters: chapters };
 }
 
 /**
@@ -843,6 +927,13 @@ async function expandVagueTitle(title) {
 
 function heuristicHeadingsForTitle(title) {
     const t = (title || '').toLowerCase();
+    if (/\b(razor|razor\s*blades?|safety\s*razor|manual\s*razor|blade\s*cartridges?)\b/.test(t)) {
+        return {
+            refinedName: cleanCustomsTitle(title),
+            headings: ['8212'],
+            allowedChapters: ['82']
+        };
+    }
     if (/\b(stand|rack|shelf|shelving)\b/.test(t)) {
         return {
             refinedName: /iron|steel|metal/.test(t)
