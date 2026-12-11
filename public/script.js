@@ -240,34 +240,40 @@ document.addEventListener('DOMContentLoaded', () => {
         if (e.target.files.length > 0) handleCSVFile(e.target.files[0]);
     });
 
-    function handleCSVFile(file) {
-        if (!file.name.toLowerCase().endsWith('.csv')) {
-            alert('Please select a CSV file.');
+    async function handleCSVFile(file) {
+        const lowerName = file.name.toLowerCase();
+        const isCSV = lowerName.endsWith('.csv');
+        const isXLSX = lowerName.endsWith('.xlsx');
+        if (!isCSV && !isXLSX) {
+            alert('Please select a CSV or XLSX file.');
             return;
         }
-        
-        const reader = new FileReader();
-        reader.onload = (e) => {
-            try {
-                const items = parseCSV(e.target.result);
-                if (items.length === 0) {
-                    alert('No valid product titles found in CSV. Ensure it has a column named "product_title", "title", "product", or "name".');
-                    return;
-                }
-                csvItems = items;
-                renderCSVPreview(items);
-                
-                // Auto-switch to CSV tab if on textarea tab
-                const csvTab = document.querySelector('.input-tab[data-method="csv"]');
-                if (!csvTab.classList.contains('active')) {
-                    csvTab.click();
-                }
-            } catch (err) {
-                console.error('CSV parse error:', err);
-                alert('Error parsing CSV file: ' + err.message);
+
+        try {
+            let items = [];
+            if (isXLSX) {
+                const rows = await parseXLSX(file);
+                items = extractItemsFromRows(rows).items;
+            } else {
+                const text = await file.text();
+                items = parseCSV(text);
             }
-        };
-        reader.readAsText(file);
+            if (items.length === 0) {
+                alert('No valid product titles found in CSV. Ensure it has a column named "product_title", "title", "product", or "name".');
+                return;
+            }
+            csvItems = items;
+            renderCSVPreview(items);
+
+            // Auto-switch to CSV tab if on textarea tab
+            const csvTab = document.querySelector('.input-tab[data-method="csv"]');
+            if (!csvTab.classList.contains('active')) {
+                csvTab.click();
+            }
+        } catch (err) {
+            console.error('File parse error:', err);
+            alert('Error parsing file: ' + err.message);
+        }
     }
 
     // ── Clear Button ──
@@ -305,6 +311,8 @@ document.addEventListener('DOMContentLoaded', () => {
         spinner.classList.remove('hidden');
         resultsPanel.classList.remove('hidden');
         resultsBody.innerHTML = '';
+        const resultsSummary = document.getElementById('results-summary');
+        if (resultsSummary) resultsSummary.classList.remove('hidden');
 
         // Initialize rows
         const rows = [];
@@ -354,6 +362,14 @@ document.addEventListener('DOMContentLoaded', () => {
             const rate = elapsedSec > 0.5 ? (completedCount / elapsedSec).toFixed(1) : '0';
             progressText.textContent = `Processed: ${completedCount} / ${totalItems} (${pct}%) • Success: ${successCount} • Needs detail: ${detailCount} • Errors: ${errorCount}`;
             progressSpeed.textContent = `Speed: ${rate} items/sec`;
+            const sTotal = document.getElementById('summary-total');
+            const sSuccess = document.getElementById('summary-success');
+            const sDetail = document.getElementById('summary-detail');
+            const sError = document.getElementById('summary-error');
+            if (sTotal) sTotal.textContent = completedCount;
+            if (sSuccess) sSuccess.textContent = successCount;
+            if (sDetail) sDetail.textContent = detailCount;
+            if (sError) sError.textContent = errorCount;
         }
 
         updateProgress();
@@ -554,14 +570,20 @@ document.addEventListener('DOMContentLoaded', () => {
 function updateIndicator(id, isOnline) {
     const el = document.getElementById(id);
     if (!el) return;
-    el.className = isOnline ? 'api-status online' : 'api-status offline';
+    // Preserve the base classes (api-status-item) — replacing className wholesale
+    // dropped pill styling and the status-dot layout.
+    el.classList.remove('online', 'offline', 'checking', 'disabled');
+    el.classList.add(isOnline ? 'online' : 'offline');
 }
 
 function checkApiStatus() {
     // Reset active APIs to checking
     ['status-server', 'status-brain', 'status-icegate', 'status-gstzen'].forEach(id => {
         const el = document.getElementById(id);
-        if (el) el.className = 'api-status checking';
+        if (el) {
+            el.classList.remove('online', 'offline', 'checking', 'disabled');
+            el.classList.add('checking');
+        }
     });
 
     // HTSC is turned off: ensure it remains pinned as disabled with 'HTSC: Off'
@@ -641,6 +663,37 @@ function checkApiStatus() {
 checkApiStatus();
 setInterval(checkApiStatus, 30000);
 
+// ── Scroll reveal (fade-in-up entry) ──
+(function initReveal() {
+    const els = document.querySelectorAll('[data-reveal]');
+    if (!els.length) return;
+    if (!('IntersectionObserver' in window) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        els.forEach(el => el.classList.add('is-revealed'));
+        return;
+    }
+    const io = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+            if (entry.isIntersecting) {
+                entry.target.classList.add('is-revealed');
+                io.unobserve(entry.target);
+            }
+        });
+    }, { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
+    els.forEach(el => io.observe(el));
+})();
+
+// ── Bento tab highlight ──
+document.querySelectorAll('.bento-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+        document.querySelectorAll('.bento-tab').forEach(t => t.classList.remove('is-active'));
+        tab.classList.add('is-active');
+        const cards = document.querySelectorAll('.bento-card');
+        cards.forEach(c => c.classList.remove('is-highlighted'));
+        const idx = { quick: 0, bulk: 1, catalog: 2 }[tab.dataset.tab];
+        if (idx !== undefined && cards[idx]) cards[idx].classList.add('is-highlighted');
+    });
+});
+
 // ── Teach Modal Logic ──
 const teachModal = document.getElementById('teach-modal');
 const closeModal = document.getElementById('close-modal');
@@ -656,13 +709,15 @@ document.addEventListener('click', (e) => {
         teachOriginalTitle.value = title;
         teachDisplayTitle.textContent = title;
         teachHsCode.value = '';
-        teachModal.classList.remove('hidden');
+        teachModal.classList.remove('modal-hidden');
+        teachModal.classList.add('modal-visible');
         teachHsCode.focus();
     }
 });
 
 closeModal.addEventListener('click', () => {
-    teachModal.classList.add('hidden');
+    teachModal.classList.add('modal-hidden');
+    teachModal.classList.remove('modal-visible');
 });
 
 teachModal.addEventListener('click', (e) => {
@@ -693,7 +748,8 @@ teachForm.addEventListener('submit', async (e) => {
             throw new Error(data.error || 'Failed to save correction');
         }
 
-        teachModal.classList.add('hidden');
+        teachModal.classList.add('modal-hidden');
+        teachModal.classList.remove('modal-visible');
         alert('Correction saved! Please re-run the classification to see the updated results.');
         
     } catch (err) {
