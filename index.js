@@ -785,8 +785,35 @@ async function callBrainChatCompletion({ messages, temperature = 0, max_tokens =
 async function extractAiHeadings(title) {
     const cacheKey = title.trim().toLowerCase();
     if (aiHeadingCache.has(cacheKey)) {
-        return aiHeadingCache.get(cacheKey);
+        const cached = aiHeadingCache.get(cacheKey);
+        // A cached empty/heuristic-less result must not poison future calls:
+        // free-tier models are flaky, so retry once on a useless cache entry.
+        if (cached && Array.isArray(cached.headings) && cached.headings.length > 0) {
+            return cached;
+        }
+        aiHeadingCache.delete(cacheKey);
     }
+
+    // Retry loop: a single timeout/garbled response from the free-tier model
+    // should never be the reason a product fails classification.
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const result = await extractAiHeadingsOnce(title);
+        if (result && Array.isArray(result.headings) && result.headings.length > 0) {
+            aiHeadingCache.set(cacheKey, result);
+            return result;
+        }
+        if (attempt === 0) console.warn(`extractAiHeadings attempt 1 unusable for "${title}", retrying...`);
+    }
+
+    // Cache the flag so we don't hammer the model repeatedly, but return
+    // heuristics (if any) rather than the empty result.
+    const fallback = heuristicHeadingsForTitle(title);
+    if (fallback) aiHeadingCache.set(cacheKey, fallback);
+    return fallback;
+}
+
+async function extractAiHeadingsOnce(title) {
+    const cacheKey = title.trim().toLowerCase();
 
     try {
         const raw = await callBrainChatCompletion({
@@ -830,25 +857,17 @@ async function extractAiHeadings(title) {
             if (normalized.allowedChapters.length === 0 && normalized.headings.length > 0) {
                 normalized.allowedChapters = [...new Set(normalized.headings.map(h => h.substring(0, 2)))];
             }
-            aiHeadingCache.set(cacheKey, normalized);
             return normalized;
         }
 
         // No (parseable) JSON at all: rescue headings/chapters mentioned in prose reasoning.
         const rescued = heuristicHeadingsFromText(raw) || heuristicHeadingsForTitle(title);
-        if (rescued) {
-            aiHeadingCache.set(cacheKey, rescued);
-            return rescued;
-        }
+        if (rescued) return rescued;
     } catch (e) {
         console.warn('extractAiHeadings error:', e.message);
     }
 
-    // Never hard-fail a well-named product: fall back to keyword heuristics
-    // before the caller gives up and asks the user for more detail.
-    const fallback = heuristicHeadingsForTitle(title);
-    if (fallback) aiHeadingCache.set(cacheKey, fallback);
-    return fallback;
+    return null;
 }
 
 /**
@@ -1040,6 +1059,156 @@ function sanitizeAndValidateClassification(productTitle, selectedHsCode, selecte
         hsCode: finalCode,
         articleDescription: finalDesc,
         productName: finalName
+    };
+}
+
+/**
+ * Apply the same anti-hallucination filters used in the main flow to a raw
+ * ICEGATE candidate list (food/toxic-word protection for non-food goods,
+ * cookware protection for drinkware). Shared by the generic rescue paths.
+ */
+function filterIcegateCandidates(items, productTitle) {
+    if (!Array.isArray(items)) return [];
+    let out = items;
+
+    const isNonFood = productTitle && !/\b(vegetable|fruit|seed|grain|spice|food|meat|fish|coffee|tea|herb|plant)\b/i.test(productTitle);
+    if (isNonFood) {
+        out = out.filter(i => {
+            const desc = String(i.desc || i.itc_desc || i.description || '').toLowerCase();
+            const code = String(i.code || i.itc_code || '');
+            if (code.startsWith('07') || TOXIC_VEGETABLE_KEYWORDS.some(kw => desc.includes(kw))) return false;
+            return true;
+        });
+    }
+
+    const isDrinkware = productTitle && /\b(water\s*bottle|flask|thermos|tumbler|sipper|drinking\s*bottle|sports\s*bottle)\b/i.test(productTitle);
+    if (isDrinkware) {
+        out = out.filter(i => {
+            const desc = String(i.desc || i.itc_desc || i.description || '').toLowerCase();
+            const code = String(i.code || i.itc_code || '');
+            if (desc.includes('pressure cooker') || desc.includes('pan') || code.startsWith('73239310')) return false;
+            return true;
+        });
+    }
+    return out;
+}
+
+/**
+ * Generic rescue #1: ask the AI for its single best 8-digit HS code guess,
+ * then CROSS-CHECK it against official ICEGATE tariff lines. The guess is
+ * only accepted if the code (or a same-heading line) actually exists in
+ * ICEGATE data and passes the anti-hallucination filters. This keeps the
+ * "no invented codes" guarantee while rescuing products that have no
+ * taxonomy rule and where heading extraction failed.
+ */
+async function aiDirectCodeRescue(title) {
+    try {
+        const raw = await callBrainChatCompletion({
+            messages: [
+                {
+                    role: 'system',
+                    content: 'You are an expert Indian customs broker. Given a product title, reply with ONLY one JSON object: {"hsCode":"<8-digit HS code>","articleDescription":"<official-looking article description>","productName":"<clean customs product name without brand marketing fluff>"}. No reasoning, no prose, no code fences. Start with { and end with }.'
+                },
+                { role: 'user', content: title }
+            ],
+            temperature: 0,
+            max_tokens: 700
+        });
+
+        let parsed = parseJsonObjectLoose(raw);
+        if (!parsed) {
+            // Rescue from prose: find an 8-digit (or dotted) code in the text.
+            const m = String(raw || '').match(/\b\d{4}\.?\d{2}\.?\d{2}\b/);
+            if (!m) return null;
+            parsed = { hsCode: m[0] };
+        }
+
+        const code = String(parsed.hsCode || '').replace(/[^0-9]/g, '');
+        if (code.length < 6) return null;
+
+        // Cross-check against ICEGATE: fetch all official lines for the heading.
+        const heading = code.substring(0, 4);
+        const lines = await searchIcegateByHeading(heading);
+        if (!lines || lines.length === 0) {
+            console.warn(`aiDirectCodeRescue: no ICEGATE lines under heading ${heading} for guess ${code} — rejecting`);
+            return null;
+        }
+
+        const filtered = filterIcegateCandidates(lines, title);
+        const exact = filtered.find(c => String(c.code).replace(/[^0-9]/g, '') === code)
+            || filtered.find(c => String(c.code).startsWith(code.substring(0, 6)));
+        if (!exact) {
+            console.warn(`aiDirectCodeRescue: guessed code ${code} not present in ICEGATE heading ${heading} — rejecting`);
+            return null;
+        }
+
+        console.log(`aiDirectCodeRescue accepted: ${title} -> ${exact.code} (${exact.desc || exact.description})`);
+        return {
+            hsCode: String(exact.code).replace(/[^0-9]/g, ''),
+            articleDescription: exact.desc || exact.description || (typeof parsed.articleDescription === 'string' ? parsed.articleDescription : ''),
+            productName: typeof parsed.productName === 'string' && parsed.productName.trim()
+                ? parsed.productName.trim()
+                : cleanCustomsTitle(title)
+        };
+    } catch (e) {
+        console.warn('aiDirectCodeRescue error:', e.message);
+        return null;
+    }
+}
+
+/**
+ * Generic rescue #2: search ICEGATE directly by product keywords (no heading
+ * needed) and return the best-scoring official 8-digit line. Keyword
+ * relevance is scored against the ICEGATE descriptions with the same
+ * anti-hallucination filters applied.
+ */
+async function icegateKeywordRescue(title) {
+    const keywords = extractKeywords(title);
+    if (!keywords || keywords.length === 0) return null;
+
+    const scored = new Map(); // code -> { code, desc, duty, uqc, score }
+
+    for (const keyword of keywords.slice(0, 3)) {
+        try {
+            const url = `https://www.icegate.gov.in/Webappl/Desc_details_itchs?item_desc=${encodeURIComponent(keyword)}`;
+            const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+            if (!response.ok) continue;
+            const data = await response.json();
+            const items = data.rsAllCth || [];
+            const norm = filterIcegateCandidates(items.map(i => ({
+                code: i.itc_code,
+                desc: i.itc_desc,
+                itc_code: i.itc_code,
+                itc_desc: i.itc_desc,
+                policy: i.itchs_policy,
+                duty: i.rta != null ? `${i.rta}%` : 'N/A',
+                uqc: i.uqc
+            })), title);
+
+            for (const item of norm) {
+                const code = String(item.code || '').replace(/[^0-9]/g, '');
+                if (code.length !== 8 || !item.desc) continue;
+                const descLower = String(item.desc).toLowerCase();
+                let score = 0;
+                for (const kw of keywords) if (descLower.includes(kw.toLowerCase())) score += 10;
+                if (descLower.includes(keyword.toLowerCase())) score += 5;
+                if (item.uqc) score += 1;
+                const prev = scored.get(code);
+                if (!prev || score > prev.score) scored.set(code, { ...item, code, score });
+            }
+        } catch (e) {
+            console.warn(`icegateKeywordRescue error for "${keyword}":`, e.message);
+        }
+    }
+
+    if (scored.size === 0) return null;
+    const best = [...scored.values()].sort((a, b) => b.score - a.score)[0];
+    console.log(`icegateKeywordRescue accepted: ${title} -> ${best.code} (${best.desc}) score=${best.score}`);
+    return {
+        hsCode: best.code,
+        articleDescription: best.desc,
+        productName: cleanCustomsTitle(title),
+        gstRate: best.duty || ''
     };
 }
 
@@ -1672,9 +1841,25 @@ app.post('/api/classify', async (req, res) => {
             }));
         }
         if (!topCandidates.length) {
-            return res.status(422).json({
-                error: 'We need a little more detail to classify this accurately. Add material and intended use (for example: “iron plant stand metal floor display”), or paste the Amazon ASIN / product URL, then retry — we will fetch the title and image for you.'
-            });
+            // ── Generic rescue chain (no hardcoding): AI-direct guess verified
+            // against ICEGATE, then pure ICEGATE keyword search. Only when every
+            // path fails do we ask the user for more detail.
+            console.log('No candidates from headings — trying generic rescue chain...');
+            const rescued = (await aiDirectCodeRescue(productTitle)) || (await icegateKeywordRescue(productTitle));
+            if (rescued) {
+                console.log(`Rescue chain produced: ${rescued.hsCode} — ${rescued.articleDescription}`);
+                topCandidates = [{
+                    code: String(rescued.hsCode).replace(/[^0-9]/g, ''),
+                    description: rescued.articleDescription || ''
+                }];
+                if (rescued.productName && !identifiedCategory) {
+                    productName = rescued.productName;
+                }
+            } else {
+                return res.status(422).json({
+                    error: 'We need a little more detail to classify this accurately. Add material and intended use (for example: “iron plant stand metal floor display”), or paste the Amazon ASIN / product URL, then retry — we will fetch the title and image for you.'
+                });
+            }
         }
         console.log(`Found ${allCandidates.length} raw candidates. Sending top ${topCandidates.length} unique candidates to model.`);
 
