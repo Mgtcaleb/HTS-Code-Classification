@@ -31,9 +31,12 @@ app.use(express.static('public'));
 // Initialize OpenAI SDK using OpenRouter's base URL
 const openai = new OpenAI({
   baseURL: 'https://openrouter.ai/api/v1',
-  timeout: 20000,
-  maxRetries: 0,
-  apiKey: process.env.OPENROUTER_API_KEY || 'missing_key', 
+  // Free-tier models are slow/rate-limited under bulk concurrency (8 workers).
+  // A short timeout + zero retries turned transient 429/timeouts into hard
+  // "needs detail" failures. Give calls room and let the SDK retry w/ backoff.
+  timeout: 45000,
+  maxRetries: 2,
+  apiKey: process.env.OPENROUTER_API_KEY || 'missing_key',
 });
 
 // Initialize Hugging Face AI Brain (Qwen/Qwen3.8-2.4T-A95B)
@@ -698,6 +701,32 @@ const HTS_TAXONOMY_RULES = [
         ]
     },
     {
+        category: "Insecticides, Repellents & Pesticides",
+        pattern: /\b(mosquito\s*repell?ant|insect\s*repell?ant|bug\s*repell?ant|repell?ant\s*(spray|liquid|refill|mat|coil)|mosquito\s*(coil|machine|vaporizer|killer)|insecticide|pesticide|rodenticide|fungicide|herbicide|disinfectant|flypapers?|mosquito\s*repell?ant)\b/i,
+        headings: ["3808", "8516"],
+        allowedChapters: ["38", "85"],
+        keywords: ["repellants for insects mosquito", "insecticides retail sale", "electrical devices repelling insects"],
+        fallbackCandidates: [
+            { code: "38089191", desc: "Repellants for insects such as flies, mosquito" },
+            { code: "38089199", desc: "Insecticides: Other" },
+            { code: "38089992", desc: "Pesticides, not elsewhere specified or included" },
+            { code: "85167920", desc: "Electrical or electronic devices for repelling insects (for example, mosquitoes or other similar kind of insects)" }
+        ]
+    },
+    {
+        category: "Coconut & Plant Shell Products",
+        pattern: /\b(coconut\s+shell|coconut\s+husk|coconut\s+coir|coconut\s+hair|coir\s+pith|khopra|coconut\s+products?)\b/i,
+        headings: ["1404", "0801", "4402", "5305"],
+        allowedChapters: ["14", "08", "44", "53"],
+        keywords: ["coconut shell unworked", "coconuts fresh dried", "charcoal of coconut shell", "vegetable textile fibres coconut"],
+        fallbackCandidates: [
+            { code: "14049060", desc: "Coconut shell, unworked" },
+            { code: "44022010", desc: "Wood charcoal: of coconut shell" },
+            { code: "08011220", desc: "Coconuts: in the inner shell (endocarp), dried" },
+            { code: "08011920", desc: "Coconuts: other, dried" }
+        ]
+    },
+    {
         category: "Metal Stands & Household Iron Articles",
         pattern: /\b((iron|steel|metal)\s+stands?|plant\s+stands?|pot\s+stands?|flower\s+stands?|display\s+stands?|floor\s+stands?|clothes\s+iron\s+(stand|rest|holder)|ironing\s+stands?)\b/i,
         headings: ["9403", "7326", "7323"],
@@ -739,7 +768,11 @@ function matchProductTaxonomy(title) {
 /**
  * Call the AI Brain: Hugging Face (Qwen/Qwen3.8-2.4T-A95B) if token provided, else OpenRouter
  */
-async function callBrainChatCompletion({ messages, temperature = 0, max_tokens = 300 }) {
+// NOTE: No app-level max_tokens cap anywhere in this codebase. Generation is
+// bounded only by each model's own context window, so reasoning models are
+// never truncated mid-JSON by an arbitrary client-side limit. Runaway calls
+// are still bounded by the client timeout (45s) + SDK retries.
+async function callBrainChatCompletion({ messages, temperature = 0 }) {
     if (hfClient) {
         try {
             console.log(`Calling Hugging Face Brain (${HF_MODEL})...`);
@@ -747,7 +780,6 @@ async function callBrainChatCompletion({ messages, temperature = 0, max_tokens =
                 model: HF_MODEL,
                 messages,
                 temperature,
-                max_tokens,
             });
             const content = hfRes.choices?.[0]?.message?.content || hfRes.choices?.[0]?.message?.reasoning || '';
             if (content.trim()) return content.trim();
@@ -767,7 +799,6 @@ async function callBrainChatCompletion({ messages, temperature = 0, max_tokens =
                 model: chatModel,
                 messages,
                 temperature,
-                max_tokens,
             });
 
             return orRes.choices?.[0]?.message?.content || orRes.choices?.[0]?.message?.reasoning || '';
@@ -824,12 +855,11 @@ async function extractAiHeadingsOnce(title) {
                 },
                 { role: 'user', content: title }
             ],
-            temperature: 0,
-            max_tokens: 700
+            temperature: 0
         });
 
         // Reasoning models (e.g. nemotron) may emit prose reasoning around the
-        // JSON, or run out of tokens before finishing it. Find the LAST balanced
+        // JSON. Find the LAST balanced
         // {...} object instead of the first greedy match.
         const parsed = parseJsonObjectLoose(raw);
 
@@ -924,8 +954,7 @@ async function expandVagueTitle(title) {
                 },
                 { role: 'user', content: `Rewrite: ${title}` }
             ],
-            temperature: 0,
-            max_tokens: 40
+            temperature: 0
         });
         let cleaned = (raw || '')
             .replace(/```[\s\S]*?```/g, ' ')
@@ -1040,9 +1069,13 @@ function sanitizeAndValidateClassification(productTitle, selectedHsCode, selecte
     }
 
     // 4. General Non-Food Items (Never allow Chapter 07 vegetables!)
-    else if (!/\b(seed|grain|fruit|vegetable|food|spice|tea|coffee|meat|fish|herb)\b/i.test(t)) {
+    else if (!/\b(seed|grain|fruit|vegetable|food|spice|tea|coffee|meat|fish|herb|coconut|copra|nuts?)\b/i.test(t)) {
         const ch = finalCode.substring(0, 2);
-        if (ch === '07' || TOXIC_VEGETABLE_KEYWORDS.some(kw => finalDesc.toLowerCase().includes(kw))) {
+        // Only a Chapter-07 code is truly blocked here. A toxic *word* alone
+        // (e.g. "plant" inside 3808's own heading text "PLANT-GROWTH
+        // REGULATORS") must not wipe an otherwise taxonomy/AI-validated code
+        // down to '' — that produced the spurious second 422.
+        if (ch === '07') {
             console.warn(`SANITIZER TRIGGERED: Non-food item "${productTitle}" had vegetable code ${finalCode}. Blocked.`);
             const matched = matchProductTaxonomy(productTitle);
             if (matched && matched.fallbackCandidates?.length > 0) {
@@ -1071,7 +1104,7 @@ function filterIcegateCandidates(items, productTitle) {
     if (!Array.isArray(items)) return [];
     let out = items;
 
-    const isNonFood = productTitle && !/\b(vegetable|fruit|seed|grain|spice|food|meat|fish|coffee|tea|herb|plant)\b/i.test(productTitle);
+    const isNonFood = productTitle && !/\b(vegetable|fruit|seed|grain|spice|food|meat|fish|coffee|tea|herb|plant|coconut|copra|nuts?)\b/i.test(productTitle);
     if (isNonFood) {
         out = out.filter(i => {
             const desc = String(i.desc || i.itc_desc || i.description || '').toLowerCase();
@@ -1111,8 +1144,7 @@ async function aiDirectCodeRescue(title) {
                 },
                 { role: 'user', content: title }
             ],
-            temperature: 0,
-            max_tokens: 700
+            temperature: 0
         });
 
         let parsed = parseJsonObjectLoose(raw);
@@ -1170,7 +1202,9 @@ async function icegateKeywordRescue(title) {
 
     for (const keyword of keywords.slice(0, 3)) {
         try {
-            const url = `https://www.icegate.gov.in/Webappl/Desc_details_itchs?item_desc=${encodeURIComponent(keyword)}`;
+            // cth= MUST be present (empty): without it ICEGATE throws a
+            // NullPointerException and keyword rescue always returns nothing.
+            const url = `https://www.icegate.gov.in/Webappl/Desc_details_itchs?cth=&item_desc=${encodeURIComponent(keyword)}`;
             const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
             if (!response.ok) continue;
             const data = await response.json();
@@ -1349,12 +1383,15 @@ async function getIndiaData(hsCode, productTitle = '') {
         if (items.length === 0) return null;
 
         // Strict protection against vegetable hallucinations (e.g. Terragon) for non-food items
-        const isNonFood = productTitle && !/\b(vegetable|fruit|seed|grain|spice|food|meat|fish|coffee|tea|herb|plant)\b/i.test(productTitle);
+        const isNonFood = productTitle && !/\b(vegetable|fruit|seed|grain|spice|food|meat|fish|coffee|tea|herb|plant|coconut|copra|nuts?)\b/i.test(productTitle);
         if (isNonFood) {
             items = items.filter(i => {
                 const desc = (i.itc_desc || '').toLowerCase();
                 const code = (i.itc_code || '');
-                if (code.startsWith('07') || TOXIC_VEGETABLE_KEYWORDS.some(kw => desc.includes(kw))) {
+                // Never drop the exact requested code (e.g. 3808 heading text
+                // contains the word "plant") — only drop Chapter 07 lines.
+                const isExact = code === cleanHs;
+                if (!isExact && (code.startsWith('07') || TOXIC_VEGETABLE_KEYWORDS.some(kw => desc.includes(kw)))) {
                     return false;
                 }
                 return true;
@@ -1627,7 +1664,6 @@ app.post('/api/classify', async (req, res) => {
                         console.log(`Vision: describing listing image with ${visionModel}...`);
                         const vision = await openai.chat.completions.create({
                             model: visionModel,
-                            max_tokens: 80,
                             messages: [
                                 {
                                     role: 'system',
@@ -1780,12 +1816,16 @@ app.post('/api/classify', async (req, res) => {
 
         // Hard-block food/vegetable chapters and toxic keywords for non-food items (like bottles)
         // "plant stand" is furniture, not edible plants.
-        const looksLikeFood = /\b(vegetable|fruit|seed|grain|spice|food|meat|fish|coffee|tea|herb)\b/i.test(productTitle)
+        const looksLikeFood = /\b(vegetable|fruit|seed|grain|spice|food|meat|fish|coffee|tea|herb|coconut|copra|nuts?)\b/i.test(productTitle)
             || (/\bplants?\b/i.test(productTitle) && !/\b(stand|pot|holder|hanger|rack|hanger|planter\s+stand)\b/i.test(productTitle));
         const isNonFoodGood = !looksLikeFood;
         if (isNonFoodGood) {
             allCandidates = allCandidates.filter(c => {
                 const ch = String(c.code).replace(/\./g, '').substring(0, 2);
+                // Chapters the taxonomy/AI extractor explicitly allowed are
+                // intentional (e.g. 14 for coconut shell, 38 for insecticides,
+                // 08 for coconuts) — never strip them with this blanket ban.
+                if (allowedChapters && allowedChapters.has(ch)) return true;
                 const desc = (c.desc || c.description || '').toLowerCase();
                 if (['01','02','03','04','05','06','07','08','09','10','11','12','13','14','15','16','17','18','19','20','21','23','24'].includes(ch)) {
                     return false;

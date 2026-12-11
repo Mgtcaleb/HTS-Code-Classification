@@ -27,61 +27,149 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let csvItems = [];
 
-    // ── CSV Parsing ──
-    function parseCSV(text) {
-        const lines = text.trim().split('\n').filter(line => line.trim());
-        if (lines.length === 0) return [];
-        
-        // Parse header
-        const headers = parseCSVLine(lines[0]).map(h => h.toLowerCase().trim());
-        
-        // Find product title column (case-insensitive)
-        const titleColumnNames = ['product_title', 'title', 'product', 'name', 'item', 'description'];
-        let titleColIndex = -1;
-        for (const name of titleColumnNames) {
-            titleColIndex = headers.indexOf(name);
-            if (titleColIndex !== -1) break;
+    // ── Delimited-text Parsing (CSV / TSV) ──
+    // Character-scanning parser: CRLF-safe, BOM-safe, quoted fields may
+    // contain commas AND newlines. Delimiter auto-detected (, ; or tab).
+    function parseDelimited(text) {
+        if (typeof text !== 'string') return [];
+        text = text.replace(/^\uFEFF/, ''); // Excel BOM
+
+        const firstLine = text.split(/\r\n|\r|\n/).find(l => l.trim()) || '';
+        let delimiter = ',';
+        const counts = { ',': 0, ';': 0, '\t': 0 };
+        let dq = false;
+        for (const ch of firstLine) {
+            if (ch === '"') dq = !dq;
+            else if (!dq && counts[ch] !== undefined) counts[ch]++;
         }
-        
-        // If no known column found, use first column
-        if (titleColIndex === -1) titleColIndex = 0;
-        
-        // Parse data rows
-        const items = [];
-        for (let i = 1; i < lines.length; i++) {
-            const cols = parseCSVLine(lines[i]);
-            if (cols.length > titleColIndex && cols[titleColIndex].trim()) {
-                items.push(cols[titleColIndex].trim());
+        if (counts[';'] > counts[','] && counts[';'] >= counts['\t']) delimiter = ';';
+        else if (counts['\t'] > counts[',']) delimiter = '\t';
+
+        const rows = [];
+        let row = [], field = '', inQuotes = false;
+        for (let i = 0; i < text.length; i++) {
+            const ch = text[i];
+            if (inQuotes) {
+                if (ch === '"') {
+                    if (text[i + 1] === '"') { field += '"'; i++; }
+                    else inQuotes = false;
+                } else field += ch;
+            } else if (ch === '"' && field === '') {
+                inQuotes = true;
+            } else if (ch === delimiter) {
+                row.push(field); field = '';
+            } else if (ch === '\r' || ch === '\n') {
+                if (ch === '\r' && text[i + 1] === '\n') i++; // swallow CRLF pair
+                row.push(field); field = '';
+                rows.push(row); row = [];
+            } else {
+                field += ch;
             }
         }
-        return items;
+        if (field !== '' || row.length > 0) { row.push(field); rows.push(row); }
+        return rows.filter(r => r.some(c => String(c).trim() !== ''));
     }
 
-    function parseCSVLine(line) {
-        const result = [];
-        let current = '';
-        let inQuotes = false;
-        
-        for (let i = 0; i < line.length; i++) {
-            const char = line[i];
-            const nextChar = line[i + 1];
-            
-            if (char === '"') {
-                if (inQuotes && nextChar === '"') {
-                    current += '"';
-                    i++; // Skip next quote
-                } else {
-                    inQuotes = !inQuotes;
-                }
-            } else if (char === ',' && !inQuotes) {
-                result.push(current);
-                current = '';
-            } else {
-                current += char;
-            }
+    function normalizeHeader(h) {
+        return String(h || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    }
+
+    // Pick the product-title column from a parsed table (rows[0] = header).
+    // Preference: known names, then header containing title/product, then col 0.
+    function extractItemsFromRows(rows) {
+        if (!rows || rows.length === 0) return { items: [], column: null };
+        const headers = rows[0].map(normalizeHeader);
+        const wanted = ['producttitle', 'title', 'productname', 'product', 'name', 'itemname', 'item', 'description', 'asin', 'url'];
+        let col = -1;
+        for (const w of wanted) { col = headers.indexOf(w); if (col !== -1) break; }
+        if (col === -1) col = headers.findIndex(h => h.includes('title') || h.includes('product'));
+        if (col === -1) col = 0;
+
+        const items = [];
+        for (let i = 1; i < rows.length; i++) {
+            const v = rows[i][col];
+            if (v !== undefined && v !== null && String(v).trim() !== '') items.push(String(v).trim());
         }
-        result.push(current);
-        return result;
+        return { items, column: rows[0][col] !== undefined ? String(rows[0][col]) : null };
+    }
+
+    function parseCSV(text) {
+        return extractItemsFromRows(parseDelimited(text)).items;
+    }
+
+    // ── Minimal XLSX reader (no dependencies) ──
+    // XLSX is a zip of XML; inflate entries with DecompressionStream, then
+    // read shared strings + first worksheet into rows of cell values.
+    async function unzipEntry(buf, name) {
+        const bytes = new Uint8Array(buf);
+        const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        let eocd = -1;
+        for (let i = bytes.length - 22; i >= 0; i--) {
+            if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+        }
+        if (eocd === -1) throw new Error('Not a valid XLSX (zip) file.');
+        const cdCount = dv.getUint16(eocd + 10, true);
+        let off = dv.getUint32(eocd + 16, true);
+        let target = null;
+        for (let n = 0; n < cdCount; n++) {
+            if (dv.getUint32(off, true) !== 0x02014b50) break;
+            const method = dv.getUint16(off + 10, true);
+            const cSize = dv.getUint32(off + 20, true);
+            const nameLen = dv.getUint16(off + 28, true);
+            const extraLen = dv.getUint16(off + 30, true);
+            const commentLen = dv.getUint16(off + 32, true);
+            const lho = dv.getUint32(off + 42, true);
+            const fname = new TextDecoder().decode(bytes.subarray(off + 46, off + 46 + nameLen));
+            if (fname === name) { target = { method, cSize, lho }; break; }
+            off += 46 + nameLen + extraLen + commentLen;
+        }
+        if (!target) return null;
+        const lNameLen = dv.getUint16(target.lho + 26, true);
+        const lExtraLen = dv.getUint16(target.lho + 28, true);
+        const start = target.lho + 30 + lNameLen + lExtraLen;
+        const raw = bytes.subarray(start, start + target.cSize);
+        if (target.method === 0) return new TextDecoder().decode(raw);
+        const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+        return await new Response(stream).text();
+    }
+
+    async function parseXLSX(file) {
+        const buf = await file.arrayBuffer();
+        const sharedXml = await unzipEntry(buf, 'xl/sharedStrings.xml');
+        const shared = [];
+        if (sharedXml) {
+            const doc = new DOMParser().parseFromString(sharedXml, 'text/xml');
+            doc.querySelectorAll('si').forEach(si => {
+                shared.push([...si.querySelectorAll('t')].map(t => t.textContent).join(''));
+            });
+        }
+        let sheetXml = await unzipEntry(buf, 'xl/worksheets/sheet1.xml');
+        if (!sheetXml) sheetXml = await unzipEntry(buf, 'xl/worksheets/sheet.xml');
+        if (!sheetXml) throw new Error('No worksheet found in this XLSX file.');
+        const doc = new DOMParser().parseFromString(sheetXml, 'text/xml');
+        const rows = [];
+        doc.querySelectorAll('row').forEach(rEl => {
+            const cells = [];
+            rEl.querySelectorAll('c').forEach(cEl => {
+                const ref = cEl.getAttribute('r') || '';
+                const colMatch = ref.match(/^[A-Z]+/);
+                let colIdx = 0;
+                if (colMatch) {
+                    for (const ch of colMatch[0]) colIdx = colIdx * 26 + (ch.charCodeAt(0) - 64);
+                    colIdx -= 1;
+                }
+                const type = cEl.getAttribute('t');
+                const vEl = cEl.querySelector('v');
+                const isEl = cEl.querySelector('is');
+                let val = '';
+                if (type === 's' && vEl) val = shared[parseInt(vEl.textContent, 10)] ?? '';
+                else if (type === 'inlineStr' && isEl) val = [...isEl.querySelectorAll('t')].map(t => t.textContent).join('');
+                else if (vEl) val = vEl.textContent;
+                cells[colIdx] = val;
+            });
+            if (cells.some(v => String(v ?? '').trim() !== '')) rows.push(cells.map(v => v ?? ''));
+        });
+        return rows;
     }
 
     // ── Render CSV Preview ──
@@ -281,11 +369,29 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             try {
-                const response = await fetch('/api/classify', {
+                let response = await fetch('/api/classify', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ productTitle: items[i] })
                 });
+
+                // Transient bulk failures (free-tier 429/timeout during heading
+                // extraction) surface as 422 "needs detail". Retry once — the
+                // classification usually succeeds on a second attempt.
+                if (response.status === 422) {
+                    const firstText = await response.clone().text();
+                    let alreadyDetail = false;
+                    try { alreadyDetail = !!JSON.parse(firstText).error; } catch { /* keep false */ }
+                    if (alreadyDetail) {
+                        await new Promise(r => setTimeout(r, 1500));
+                        const retry = await fetch('/api/classify', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ productTitle: items[i] })
+                        });
+                        if (retry.ok) response = retry;
+                    }
+                }
 
                 let data;
                 const text = await response.text();
