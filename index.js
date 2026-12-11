@@ -646,10 +646,16 @@ const HTS_TAXONOMY_RULES = [
         keywords: ["shampoos preparations for hair", "beauty or make-up preparations", "perfumes and toilet waters"],
         fallbackCandidates: [
             { code: "33051000", desc: "Preparations for use on the hair: shampoos" },
-            { code: "33059000", desc: "Preparations for use on the hair: hair conditioners, pomades, and styling products" },
-            { code: "33049950", desc: "Beauty or make-up preparations: skin lotions, moisturizers, and creams" },
+            { code: "33059011", desc: "Hair oil" },
+            { code: "33059019", desc: "Other hair preparations" },
+            { code: "33059090", desc: "Other preparations for use on the hair" },
+            { code: "33049990", desc: "Beauty or make-up preparations: other" },
+            { code: "33049930", desc: "Beauty or make-up preparations: moisturizing cream, lotion" },
+            { code: "33041000", desc: "Lip make-up preparations" },
+            { code: "33049190", desc: "Beauty or make-up preparations: powders" },
             { code: "33030000", desc: "Perfumes and toilet waters" },
-            { code: "34013000", desc: "Organic surface-active products for washing skin, liquid or cream" }
+            { code: "34013000", desc: "Organic surface-active products for washing skin, liquid or cream" },
+            { code: "34011190", desc: "Soap and organic surface-active products: for toilet use (including medicated): other" }
         ]
     },
     {
@@ -734,6 +740,167 @@ const HTS_TAXONOMY_RULES = [
         keywords: ["festive carnival entertainment articles", "other festive entertainment articles"],
         fallbackCandidates: [
             { code: "95059090", desc: "Other festive, carnival or entertainment articles" }
+        ]
+    },
+    {
+        category: "Herbal / Ayurvedic Medicines",
+        pattern: /\b(herbal\s*medicine|ayurvedic\s*medicine|herbal\s*supplement|ayurvedic\s*supplement|herbal\s*formulation|ayurvedic\s*formulation|herbal\s*remedy|ayurvedic\s*remedy)\b/i,
+        headings: ["3004"],
+        allowedChapters: ["30"],
+        keywords: ["medicaments ayurvedic", "herbal medicaments"],
+        fallbackCandidates: [
+            { code: "30049011", desc: "Medicaments of ayurvedic system" },
+            { code: "30049099", desc: "Other medicaments of mixed or unmixed products" }
+        ]
+    },
+    {
+        category: "Health Supplements / Nutraceuticals",
+        pattern: /\b(health\s*supplement|dietary\s*supplement|nutritional\s*supplement|nutraceutical|protein\s*powder|vitamin\s*supplement|mineral\s*supplement|omega\s*3|multivitamin|immunity\s*booster|health\s*drink)\b/i,
+        headings: ["2106", "2936"],
+        allowedChapters: ["21", "29"],
+        keywords: ["protein concentrates", "vitamins", "food preparations"],
+        fallbackCandidates: [
+            { code: "21069099", desc: "Other food preparations not elsewhere specified" },
+            { code: "29369000", desc: "Other vitamins and their derivatives" },
+            { code: "21061000", desc: "Protein concentrates and textured protein substances" }
+        ]
+    },
+    {
+        category: "Masala / Spice Mixes / Kitchen Masala",
+        pattern: /\b(masala|spice\s*mix|kitchen\s*masala|pepper\s*masala|garam\s*masala|curry\s*powder|sambar\s*masala|rasam\s*powder|biryani\s*masala|chicken\s*masala|meat\s*masala|fish\s*masala|chaat\s*masala|pav\s*bhaji\s*masala|chole\s*masala)\b/i,
+        headings: ["2103", "0910", "0904"],
+        allowedChapters: ["21", "09"],
+        keywords: ["sauces and preparations", "pepper", "spices"],
+        fallbackCandidates: [
+            { code: "21039090", desc: "Other sauces and preparations therefor; mixed condiments and mixed seasonings" },
+            { code: "09109990", desc: "Other spices: other" },
+            { code: "09041120", desc: "Pepper of the genus Piper: other" },
+            { code: "09109100", desc: "Mixtures of two or more spices" }
+        ]
+    },
+    {
+        category: "Candies & Confectionery",
+        pattern: /\b(candy|candies|confectionery|toffee|eclair|jelly\s*beans?|gummy|marshmallow|lollipop|hard\s*boiled\s*sweet)\b/i,
+        headings: ["1704"],
+        allowedChapters: ["17"],
+        keywords: ["sugar confectionery"],
+        fallbackCandidates: [
+            { code: "17049090", desc: "Sugar confectionery not containing cocoa: other" },
+            { code: "17049010", desc: "Sugar confectionery not containing cocoa: boiled sweets" }
+        ]
+    },
+    {
+        category: "Chocolate",
+        pattern: /\b(chocolate|chocolates|cocoa\s*chocolate|dark\s*chocolate|milk\s*chocolate|white\s*chocolate|chocolate\s*bar|chocolate\s*box)\b/i,
+        headings: ["1806"],
+        allowedChapters: ["18"],
+        keywords: ["chocolate and other food preparations containing cocoa"],
+        fallbackCandidates: [
+            { code: "18069090", desc: "Chocolate and other food preparations containing cocoa: other" },
+            { code: "18069010", desc: "Chocolate and other food preparations containing cocoa: chocolate bars" }
+        ]
+    },
+    {
+        category: "Sweet Biscuits & Cookies",
+        pattern: /\b(biscuit|biscuits|cookie|cookies|cream\s*biscuit|digestive\s*biscuit|marie\s*biscuit|sweet\s*biscuit|cracker|rusks)\b/i,
+        headings: ["1905"],
+        allowedChapters: ["19"],
+        keywords: ["bread pastry cakes biscuits"],
+        fallbackCandidates: [
+            { code: "19053100", desc: "Sweet biscuits" },
+            { code: "19059090", desc: "Other bread, pastry, cakes, biscuits and similar baked products" }
+        ]
+    },
+    {
+        category: "Toys",
+        pattern: /\b(toy|toys|doll|action\s*figure|building\s*blocks|puzzle|board\s*game|remote\s*control\s*(car|toy)|rc\s*(car|toy)|plush\s*toy|soft\s*toy|educational\s*toy|kids\s*toy|baby\s*toy)\b/i,
+        headings: ["9503"],
+        allowedChapters: ["95"],
+        keywords: ["tricycles scooters pedal cars", "dolls representing only human beings", "toys reduced size"],
+        fallbackCandidates: [
+            { code: "95030090", desc: "Other toys: other" },
+            { code: "95030030", desc: "Other toys: dolls representing only human beings" },
+            { code: "95049090", desc: "Articles for funfair, table or parlour games: other" }
+        ]
+    },
+    {
+        category: "Hair Oil / Hair Colour / Hair Care",
+        pattern: /\b(hair\s*oil|hair\s*colour|hair\s*color|hair\s*dye|hair\s*care|hair\s*serum|hair\s*tonic|hair\s*vitalizer|amla\s*hair|bhringraj\s*hair)\b/i,
+        headings: ["3305"],
+        allowedChapters: ["33"],
+        keywords: ["preparations for use on the hair"],
+        fallbackCandidates: [
+            { code: "33059011", desc: "Hair oil" },
+            { code: "33059019", desc: "Other hair preparations" },
+            { code: "33059040", desc: "Hair dyes" },
+            { code: "33059090", desc: "Other preparations for use on the hair" }
+        ]
+    },
+    {
+        category: "Noodles / Pasta",
+        pattern: /\b(noodle|noodles|pasta|spaghetti|macaroni|vermicelli|hakka\s*noodles|instant\s*noodles|cup\s*noodles|ramen)\b/i,
+        headings: ["1902"],
+        allowedChapters: ["19"],
+        keywords: ["pasta whether or not cooked", "uncooked pasta"],
+        fallbackCandidates: [
+            { code: "19021900", desc: "Other pasta: other" },
+            { code: "19023010", desc: "Other pasta: instant noodles" }
+        ]
+    },
+    {
+        category: "Sauce / Condiments",
+        pattern: /\b(sauce|ketchup|mayonnaise|chili\s*sauce|soya\s*sauce|tomato\s*sauce|hot\s*sauce|barbecue\s*sauce|pasta\s*sauce|dip\s*sauce|condiment)\b/i,
+        headings: ["2103"],
+        allowedChapters: ["21"],
+        keywords: ["sauces and preparations therefor", "mixed condiments"],
+        fallbackCandidates: [
+            { code: "21039090", desc: "Other sauces and preparations therefor; mixed condiments and mixed seasonings" },
+            { code: "21032000", desc: "Tomato ketchup and other tomato sauces" }
+        ]
+    },
+    {
+        category: "Ghee / Clarified Butter",
+        pattern: /\b(ghee|clarified\s*butter|desi\s*ghee|cow\s*ghee|buffalo\s*ghee)\b/i,
+        headings: ["0405"],
+        allowedChapters: ["04"],
+        keywords: ["butter and other fats and oils derived from milk"],
+        fallbackCandidates: [
+            { code: "04059020", desc: "Ghee" }
+        ]
+    },
+    {
+        category: "Soaps",
+        pattern: /\b(soap|soaps|bathing\s*soap|toilet\s*soap|beauty\s*soap|glycerin\s*soap|herbal\s*soap|liquid\s*soap|hand\s*wash|body\s*wash)\b/i,
+        headings: ["3401"],
+        allowedChapters: ["34"],
+        keywords: ["soap and organic surface-active products"],
+        fallbackCandidates: [
+            { code: "34011190", desc: "Soap and organic surface-active products: for toilet use (including medicated products): other" },
+            { code: "34011990", desc: "Other soap and organic surface-active products: other" }
+        ]
+    },
+    {
+        category: "Toothpaste / Oral Care",
+        pattern: /\b(toothpaste|tooth\s*paste|dental\s*cream|oral\s*gel|mouthwash|mouth\s*wash|dental\s*powder|tooth\s*powder)\b/i,
+        headings: ["3306"],
+        allowedChapters: ["33"],
+        keywords: ["preparations for oral or dental hygiene"],
+        fallbackCandidates: [
+            { code: "33061020", desc: "Dentifrices: toothpaste" },
+            { code: "33061010", desc: "Dentifrices: tooth powder" },
+            { code: "33069000", desc: "Other preparations for oral or dental hygiene" }
+        ]
+    },
+    {
+        category: "Home Fragrance / Incense",
+        pattern: /\b(home\s*fragrance|room\s*freshener|air\s*freshener|incense|agarbatti|dhoop|scented\s*candle|aroma\s*oil|essential\s*oil|potpourri|mosquito\s*repellent\s*(machine|vaporizer|refill|liquid))\b/i,
+        headings: ["3307", "3301"],
+        allowedChapters: ["33"],
+        keywords: ["preparations for perfuming or deodorizing rooms", "essential oils"],
+        fallbackCandidates: [
+            { code: "33074100", desc: "Agarbatti and other odoriferous preparations which operate by burning" },
+            { code: "33074900", desc: "Other preparations for perfuming or deodorizing rooms" },
+            { code: "33012941", desc: "Essential oils: other" }
         ]
     },
     {
@@ -1942,8 +2109,10 @@ app.post('/api/classify', async (req, res) => {
         }
 
         // Add curated fallback candidates for the identified category
+        // Mark them so we can prioritize in ranking
         if (curatedFallback.length > 0) {
-            allCandidates = allCandidates.concat(curatedFallback);
+            const markedFallback = curatedFallback.map(c => ({ ...c, _curated: true }));
+            allCandidates = allCandidates.concat(markedFallback);
         }
 
         // ── Strict Chapter Filtering: Completely Eliminate Irrelevant Categories ──
@@ -1992,13 +2161,16 @@ app.post('/api/classify', async (req, res) => {
             }
         }
 
-        // Rank candidates: Give highest priority to exact 4-digit heading matches and title keyword matches
+        // Rank candidates: Give highest priority to exact 4-digit heading matches,
+        // CURATED FALLBACK candidates (from taxonomy rules), and title keyword matches
         const scoredCandidates = Array.from(uniqueCandidatesMap.values()).map(c => {
             let score = 0;
             const h4 = c.code.substring(0, 4);
             const ch2 = c.code.substring(0, 2);
             if (targetHeadings.includes(h4)) score += 100;
             else if (allowedChapters && allowedChapters.has(ch2)) score += 50;
+            // Curated fallback candidates from taxonomy rules get TOP priority
+            if (c._curated) score += 200;
 
             const titleWords = productTitle.toLowerCase().split(/\s+/);
             const descLower = (c.description || '').toLowerCase();
@@ -2204,6 +2376,8 @@ app.post('/api/classify', async (req, res) => {
 
         const finalResult = `product name: ${productName}\nHS Code: ${hsCode}\narticle description: ${articleDescription}\ngeneral duty rate: ${rate}`;
 
+        // identifiedCategory is scoped to the classify handler; default to null if absent
+        const fastTaxId = typeof identifiedCategory !== 'undefined' ? identifiedCategory : null;
         const structuredData = {
             productName,
             ...(listing && { listing }),
@@ -2211,7 +2385,8 @@ app.post('/api/classify', async (req, res) => {
             articleDescription,
             dutyRate: rate,
             india: indiaData || { itcCode: 'N/A', itcDesc: buildIndiaDescription(productTitle, ''), itcDescOfficial: '', importPolicy: 'N/A', indiaDuty: 'N/A', uqc: 'N/A' },
-            gstzen: gstzenValidation || { valid: null, description: '', gstRate: '', error: 'GSTZen validator not enabled' }
+            gstzen: gstzenValidation || { valid: null, description: '', gstRate: '', error: 'GSTZen validator not enabled' },
+            fastTaxonomy: fastTaxId
         };
 
         const responsePayload = { result: finalResult, data: structuredData };
