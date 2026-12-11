@@ -203,6 +203,10 @@ document.addEventListener('DOMContentLoaded', () => {
             
             tab.classList.add('active');
             document.querySelector(`.input-method-panel[data-method="${method}"]`).classList.add('active');
+            // A required-but-hidden textarea blocks submission silently
+            // ("invalid form control not focusable"), making Classify look
+            // dead on the CSV tab. Require it only while Paste is showing.
+            textarea.required = method === 'textarea';
         });
     });
 
@@ -286,6 +290,10 @@ document.addEventListener('DOMContentLoaded', () => {
             items = text.split('\n').map(s => s.trim()).filter(s => s.length > 0);
         }
         
+        // Fallback: an uploaded CSV should classify even if the active-tab
+        // state ever desyncs from the uploaded file.
+        if (items.length === 0 && csvItems.length > 0) items = csvItems;
+
         if (items.length === 0) {
             alert('Please enter product titles or upload a CSV file with product data.');
             return;

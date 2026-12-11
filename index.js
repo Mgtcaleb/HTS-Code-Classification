@@ -727,6 +727,16 @@ const HTS_TAXONOMY_RULES = [
         ]
     },
     {
+        category: "Birthday & Party Decorations / Cake Toppers",
+        pattern: /\b(cake\s*toppers?|doll\s+for\s+cake|cake\s+decoration|birthday\s+(decoration|decor|topper)|party\s+(decoration|decor|popper)|confetti|balloon|banner|bunting|party\s+flag|paper\s+lantern|pinata|piñata)\b/i,
+        headings: ["9505"],
+        allowedChapters: ["95"],
+        keywords: ["festive carnival entertainment articles", "other festive entertainment articles"],
+        fallbackCandidates: [
+            { code: "95059090", desc: "Other festive, carnival or entertainment articles" }
+        ]
+    },
+    {
         category: "Metal Stands & Household Iron Articles",
         pattern: /\b((iron|steel|metal)\s+stands?|plant\s+stands?|pot\s+stands?|flower\s+stands?|display\s+stands?|floor\s+stands?|clothes\s+iron\s+(stand|rest|holder)|ironing\s+stands?)\b/i,
         headings: ["9403", "7326", "7323"],
@@ -975,6 +985,13 @@ async function expandVagueTitle(title) {
 
 function heuristicHeadingsForTitle(title) {
     const t = (title || '').toLowerCase();
+    if (/\b(cake\s*toppers?|cake\s+decoration|birthday\s+(decoration|decor|topper)|doll\s+for\s+cake)\b/.test(t)) {
+        return {
+            refinedName: cleanCustomsTitle(title),
+            headings: ['9505'],
+            allowedChapters: ['95']
+        };
+    }
     if (/\b(razor|razor\s*blades?|safety\s*razor|manual\s*razor|blade\s*cartridges?)\b/.test(t)) {
         return {
             refinedName: cleanCustomsTitle(title),
@@ -1065,6 +1082,25 @@ function sanitizeAndValidateClassification(productTitle, selectedHsCode, selecte
             console.warn(`SANITIZER TRIGGERED: Blocked invalid HTS ${finalCode} for footwear: "${productTitle}"`);
             finalCode = '64041100';
             finalDesc = 'Sports footwear; tennis shoes, basketball shoes, gym shoes, training shoes and the like';
+        }
+    }
+
+    // 3b. Birthday/Party Decorations & Cake Toppers (Strict heading: 9505 —
+    // residual 95059090, NOT 95051000 "Articles for Christmas festivities").
+    // Verified against ICEGATE: 9505 covers festive/carnival articles and
+    // 95059090 is its residual sub-heading; cake toppers and party decor are
+    // not Christmas articles, so a model pick of 95051000 is corrected here.
+    else if (/\b(cake\s*toppers?|cake\s+decoration|birthday\s+(decoration|decor|topper)|doll\s+for\s+cake)\b/i.test(t)) {
+        if (finalCode.startsWith('9505')) {
+            if (finalCode !== '95059090') {
+                console.warn(`SANITIZER TRIGGERED: Party decoration/cake topper "${productTitle}" had ${finalCode}; forcing residual 95059090.`);
+                finalCode = '95059090';
+                finalDesc = 'Other festive, carnival or entertainment articles: cake toppers and party decorations';
+            }
+        } else {
+            console.warn(`SANITIZER TRIGGERED: Party decoration/cake topper "${productTitle}" had non-9505 code ${finalCode}; forcing 95059090.`);
+            finalCode = '95059090';
+            finalDesc = 'Other festive, carnival or entertainment articles: cake toppers and party decorations';
         }
     }
 
@@ -1371,6 +1407,109 @@ async function getTariffRate(hsCode) {
     }
 }
 
+// ── Meaningful India Description (title-derived category) ─────────────────────
+// The India Description column should read like a short customs category for
+// THIS product ("Plastic cake topper"), not ICEGATE's raw tariff text, which
+// for residual codes is often just "Other" or the whole chapter heading.
+// Heuristic-first (instant, no LLM call per item): material word + product
+// type picked from the title. Falls back to a cleaned official description.
+const INDIA_DESC_MATERIALS = [
+    ['Plastic', /\b(plastic|polypropylene|acrylic|pvc|melamine|bakelite)\b/i],
+    ['Paper', /\b(paper|cardboard|card\s*stock)\b/i],
+    ['Metal', /\b(stainless\s*steel|steel|iron|aluminium|aluminum|metal)\b/i],
+    ['Wooden', /\b(wooden|wood|bamboo|mdf)\b/i],
+    ['Ceramic', /\b(ceramic|porcelain|stoneware)\b/i],
+    ['Glass', /\b(glass|crystal)\b/i],
+    ['Silicone', /\b(silicone)\b/i],
+    ['Rubber', /\b(rubber|latex)\b/i],
+    ['Cotton', /\b(cotton)\b/i],
+    ['Leather', /\b(leather)\b/i],
+    ['Fabric', /\b(fabric|polyester|nylon|textile|linen)\b/i],
+];
+const INDIA_DESC_TYPES = [
+    [/\b(cake\s*toppers?|doll\s+(for\s+)?cake|barbie\s*doll)\b/i, 'cake topper'],
+    [/\b(birthday|party|festive)\b[^.]{0,40}\b(decorations?|decor|supplies|items|articles)\b/i, 'party decoration'],
+    [/\b(water\s*bottles?|drinking\s*bottles?|sports\s*bottles?|sipper\s*bottles?)\b/i, 'water bottle'],
+    [/\b(flasks?|thermos|tumblers?)\b/i, 'flask'],
+    [/\b(plant\s*stands?|flower\s*stands?|pot\s*stands?)\b/i, 'plant stand'],
+    [/\b(t-shirts?|t\s*shirts?|tees?)\b/i, 'T-shirt'],
+    [/\b(hoodies|sweatshirts?)\b/i, 'hoodie'],
+    [/\b(backpacks?|rucksacks?)\b/i, 'backpack'],
+    [/\b(handbags?|shoulder\s*bags?|tote\s*bags?)\b/i, 'handbag'],
+    [/\b(wallets?)\b/i, 'wallet'],
+    [/\b(phone\s*cases?|mobile\s*covers?|phone\s*covers?)\b/i, 'mobile phone case'],
+    [/\b(headphones?|earbuds?|earphones?)\b/i, 'headphones'],
+    [/\b(chargers?|adapters?)\b/i, 'charger'],
+    [/\b(smartwatches|smart\s*watches|wrist\s*watches)\b/i, 'smartwatch'],
+    [/\b(walnuts?|almonds?|cashews?|pistachios?)\b/i, 'nuts'],
+    [/\b(mosquito\s*repellents?|insect\s*repellents?|bug\s*repellents?)\b/i, 'insect repellent'],
+    [/\b(insecticides?|pesticides?)\b/i, 'insecticide'],
+    [/\b(shampoo)\b/i, 'shampoo'],
+    [/\b(razors?)\b/i, 'razor'],
+    [/\b(bedsheets?|bed\s*sheets?)\b/i, 'bedsheet'],
+    [/\b(pillows?|cushions?)\b/i, 'pillow'],
+    [/\b(towels?)\b/i, 'towel'],
+    [/\b(frying\s*pans?|saucepans?)\b/i, 'frying pan'],
+    [/\b(knives?)\b/i, 'knife'],
+    [/\b(toys?)\b/i, 'toy'],
+    [/\b(balloons?)\b/i, 'balloon'],
+    [/\b(confetti|bunting|banner|pinata|piñata)\b/i, 'party decoration'],
+    [/\b(stands?|racks?)\b/i, 'stand'],
+];
+
+// Official ICEGATE texts that carry no product meaning on their own.
+const INDIA_DESC_GENERIC = new Set([
+    '', 'other', 'others', 'other articles', 'other products',
+    'articles', 'goods', 'items', 'products', 'miscellaneous'
+]);
+
+function buildIndiaDescription(productTitle, officialDesc) {
+    const title = String(productTitle || '').trim();
+    const lower = title.toLowerCase();
+
+    let material = '';
+    for (const [label, re] of INDIA_DESC_MATERIALS) {
+        if (re.test(lower)) { material = label; break; }
+    }
+
+    let type = '';
+    for (const [re, label] of INDIA_DESC_TYPES) {
+        if (re.test(lower)) { type = label; break; }
+    }
+
+    // Cake toppers/dolls are overwhelmingly moulded plastic when the listing
+    // states no material — say so explicitly ("Plastic cake topper") rather
+    // than leaving the category bare. (Paper/wood toppers state their material
+    // in the title and keep it via the branch below.)
+    if (!material && type === 'cake topper') return 'Plastic cake topper';
+
+    // Material + type from the title ("Plastic cake topper")
+    if (material && type) return `${material} ${type}`.trim();
+    if (type) {
+        const m = material ? `${material} ` : '';
+        return (m + type).trim();
+    }
+
+    // No recognisable type: reuse a cleaned title fragment (drop pack sizes,
+    // quantities and separators), capped to a short category-like phrase.
+    const fragment = cleanCustomsTitle(title)
+        .replace(/\b(set\s*of\s*\d+|pack\s*of\s*\d+|pcs?|pieces?|qty|quantity|nos?\.?)\b/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .replace(/^[-–—\s/]+|[-–—\s/]+$/g, '')
+        .trim()
+        .split(/\s{2,}/)[0];
+    const words = fragment.split(/\s+/).filter(Boolean);
+    if (words.length >= 2 && words.length <= 8) return words.join(' ');
+
+    // Last resort: the official ICEGATE description, unless it is meaningless
+    const official = String(officialDesc || '').trim().replace(/\s+/g, ' ');
+    if (official && !INDIA_DESC_GENERIC.has(official.toLowerCase())) {
+        return official.length > 90 ? `${official.slice(0, 90).trim()}…` : official;
+    }
+    if (fragment) return fragment;
+    return official || 'N/A';
+}
+
 async function getIndiaData(hsCode, productTitle = '') {
     try {
         const cleanHs = (hsCode || '').replace(/\./g, '').trim();
@@ -1431,9 +1570,13 @@ async function getIndiaData(hsCode, productTitle = '') {
 
         if (!bestMatch) return null;
 
+        const officialDesc = bestMatch.itc_desc || '';
         return {
             itcCode: bestMatch.itc_code || '',
-            itcDesc: bestMatch.itc_desc || '',
+            // Meaningful, title-derived category for this product, e.g.
+            // "Plastic cake topper" — official ICEGATE text is kept alongside.
+            itcDesc: buildIndiaDescription(productTitle, officialDesc),
+            itcDescOfficial: officialDesc,
             importPolicy: bestMatch.itchs_policy || '',
             indiaDuty: bestMatch.rta != null ? `${bestMatch.rta}%` : 'N/A',
             uqc: bestMatch.uqc || ''
@@ -2067,7 +2210,7 @@ app.post('/api/classify', async (req, res) => {
             hsCode,
             articleDescription,
             dutyRate: rate,
-            india: indiaData || { itcCode: 'N/A', itcDesc: 'N/A', importPolicy: 'N/A', indiaDuty: 'N/A', uqc: 'N/A' },
+            india: indiaData || { itcCode: 'N/A', itcDesc: buildIndiaDescription(productTitle, ''), itcDescOfficial: '', importPolicy: 'N/A', indiaDuty: 'N/A', uqc: 'N/A' },
             gstzen: gstzenValidation || { valid: null, description: '', gstRate: '', error: 'GSTZen validator not enabled' }
         };
 
