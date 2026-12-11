@@ -9,6 +9,27 @@ and restart. Teaching requires `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` plu
 the project's database tables. Live tariff details depend on external services;
 a suggested code is not an official customs determination.
 
+## Semantic descriptions/ranking — `sentence-transformers/all-MiniLM-L6-v2`
+
+Product descriptions (the India Description column) and HS-candidate ranking
+are enriched with embeddings from
+[`sentence-transformers/all-MiniLM-L6-v2`](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)
+(384-dim, runs locally via `@huggingface/transformers` ONNX — no API key or
+per-call cost). On the first start the model downloads to the local Hugging
+Face cache (~90 MB fp32) and warms in the background; check
+`GET /api/ping` → `embeddings: "ready" | "loading" | "failed" | "disabled"`.
+If the model cannot load, descriptions/ranking silently fall back to the
+regex heuristic path.
+
+Optional `.env` overrides:
+
+```
+EMBEDDINGS_ENABLED=false                      # disable entirely
+EMBED_MODEL=Xenova/all-MiniLM-L6-v2           # quantized mirror (~23 MB, faster cold start)
+EMBED_DTYPE=q8                                # inferred from EMBED_MODEL when unset; the canonical repo has no model_quantized.onnx, so q8 only works with the Xenova mirror
+EMBED_LOAD_TIMEOUT_MS=180000                  # how long a description waits for a cold model load
+```
+
 ## GSTZen HSN Code Validator (India)
 
 Validates Indian HSN/SAC codes using the official GSTZen API

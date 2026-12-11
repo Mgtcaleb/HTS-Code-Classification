@@ -57,6 +57,103 @@ if (HF_TOKEN) {
     console.log(useOpenRouter ? 'Using OpenRouter as the AI provider.' : 'No AI provider configured.');
 }
 
+// ── Semantic embeddings: sentence-transformers/all-MiniLM-L6-v2 (local ONNX) ──
+// Canonical model: https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2
+// Runs locally via Transformers.js (@huggingface/transformers) — no API cost,
+// no extra key. Used as a fallback/enrichment layer for descriptions and
+// candidate ranking; everything degrades gracefully to the heuristic path if
+// the model cannot load.
+// IMPORTANT (verified empirically): the canonical repo ships only
+// onnx/model.onnx (fp32) + model_qint8_*.onnx — there is NO
+// model_quantized.onnx, so dtype:'q8' FAILS against it. The Xenova mirror
+// (Xenova/all-MiniLM-L6-v2, same weights, base_model link) does ship
+// model_quantized.onnx. Default is the canonical ID with fp32; set
+// EMBED_MODEL=Xenova/all-MiniLM-L6-v2 for the smaller quantized download.
+// Set EMBEDDINGS_ENABLED=false to turn this off entirely.
+const EMBED_ENABLED = process.env.EMBEDDINGS_ENABLED !== 'false';
+const EMBED_MODEL = process.env.EMBED_MODEL || 'sentence-transformers/all-MiniLM-L6-v2';
+const EMBED_DTYPE = process.env.EMBED_DTYPE
+    || (/^xenova\//i.test(EMBED_MODEL) ? 'q8' : 'fp32');
+const EMBED_LOAD_TIMEOUT_MS = parseInt(process.env.EMBED_LOAD_TIMEOUT_MS || '180000', 10);
+// Calibrated against the real model (see INDIA_DESC_LABELS): genuine matches
+// score 0.57–0.75, nonsense titles top out ≈0.27. 0.40 sits safely above the
+// noise floor while still catching weaker-but-real matches (≈0.45–0.55).
+const EMBED_LABEL_THRESHOLD = 0.40;
+let embedderPromise = null;
+let embedderFailed = false;
+let embedderStatus = EMBED_ENABLED ? 'loading' : 'disabled';
+const embeddingCache = new Map();
+const EMBED_CACHE_MAX = 1000;
+
+async function loadEmbedder() {
+    if (!EMBED_ENABLED || embedderFailed) return null;
+    if (!embedderPromise) {
+        embedderPromise = (async () => {
+            const t0 = Date.now();
+            try {
+                const { pipeline } = await import('@huggingface/transformers');
+                const extractor = await pipeline('feature-extraction', EMBED_MODEL, { dtype: EMBED_DTYPE });
+                embedderStatus = 'ready';
+                console.log(`Embeddings ready (${EMBED_MODEL}, dtype=${EMBED_DTYPE}, 384-dim, local ONNX, loaded in ${Date.now() - t0}ms).`);
+                return extractor;
+            } catch (e) {
+                embedderFailed = true;
+                embedderStatus = 'failed';
+                console.warn(`Embeddings unavailable, using heuristic descriptions only (${e.message})`);
+                return null;
+            }
+        })();
+    }
+    return embedderPromise;
+}
+
+function cosineSimilarity(a, b) {
+    if (!a || !b || a.length !== b.length) return 0;
+    let dot = 0;
+    for (let i = 0; i < a.length; i++) dot += a[i] * b[i];
+    return dot; // pipeline vectors are L2-normalized
+}
+
+// Serialize ONNX inference: concurrent callers (8x bulk classify) must not
+// race inside the runtime or duplicate work on cold cache. A simple promise
+// chain is enough — each embed round is ~10-50ms once the model is warm.
+let embedChain = Promise.resolve();
+
+async function embedTexts(texts) {
+    if (!Array.isArray(texts) || texts.length === 0) return null;
+    const run = async () => {
+        const extractor = await loadEmbedder();
+        if (!extractor) return null;
+        const keys = texts.map(t => String(t || '').trim().toLowerCase());
+        const missing = [...new Set(keys.filter(k => k && !embeddingCache.has(k)))];
+        if (missing.length > 0) {
+            const chunkSize = 64;
+            for (let start = 0; start < missing.length; start += chunkSize) {
+                const chunk = missing.slice(start, start + chunkSize);
+                const out = await extractor(chunk, { pooling: 'mean', normalize: true });
+                const dim = out.dims[out.dims.length - 1];
+                chunk.forEach((key, idx) => {
+                    const vec = Array.prototype.slice.call(out.data.subarray(idx * dim, (idx + 1) * dim));
+                    if (embeddingCache.size >= EMBED_CACHE_MAX) embeddingCache.delete(embeddingCache.keys().next().value);
+                    embeddingCache.set(key, vec);
+                });
+            }
+        }
+        return keys.map(k => embeddingCache.get(k) || null);
+    };
+    const result = embedChain.then(run, run);
+    // Keep the chain alive for the next caller regardless of this outcome.
+    embedChain = result.then(() => {}, () => {});
+    return result;
+}
+
+function withTimeout(promise, ms, fallback) {
+    return Promise.race([
+        promise,
+        new Promise(resolve => setTimeout(() => resolve(fallback), ms))
+    ]);
+}
+
 const USITC_TOKEN = process.env.USITC_TOKEN;
 // ── HSN Code Validator (GSTZen) ──
 // Uses official Token-based API: https://my.gstzen.in/api/hsn-code-validator-api/
@@ -1630,6 +1727,10 @@ const INDIA_DESC_GENERIC = new Set([
     'articles', 'goods', 'items', 'products', 'miscellaneous'
 ]);
 
+// ALWAYS returns the same object shape (never a bare string): callers read
+// .heuristic / .titleFragment / .officialUsable. A previous version returned
+// strings on the material+type paths, which made the async wrapper compute
+// base = undefined → 'N/A' for exactly the products the heuristic matched.
 function buildIndiaDescription(productTitle, officialDesc) {
     const title = String(productTitle || '').trim();
     const lower = title.toLowerCase();
@@ -1644,18 +1745,11 @@ function buildIndiaDescription(productTitle, officialDesc) {
         if (re.test(lower)) { type = label; break; }
     }
 
-    // Cake toppers/dolls are overwhelmingly moulded plastic when the listing
-    // states no material — say so explicitly ("Plastic cake topper") rather
-    // than leaving the category bare. (Paper/wood toppers state their material
-    // in the title and keep it via the branch below.)
-    if (!material && type === 'cake topper') return 'Plastic cake topper';
-
-    // Material + type from the title ("Plastic cake topper")
-    if (material && type) return `${material} ${type}`.trim();
-    if (type) {
-        const m = material ? `${material} ` : '';
-        return (m + type).trim();
-    }
+    // Official ICEGATE text, unless it carries no product meaning on its own.
+    const official = String(officialDesc || '').trim().replace(/\s+/g, ' ');
+    const officialUsable = official && !INDIA_DESC_GENERIC.has(official.toLowerCase())
+        ? (official.length > 90 ? `${official.slice(0, 90).trim()}…` : official)
+        : '';
 
     // No recognisable type: reuse a cleaned title fragment (drop pack sizes,
     // quantities and separators), capped to a short category-like phrase.
@@ -1666,15 +1760,76 @@ function buildIndiaDescription(productTitle, officialDesc) {
         .trim()
         .split(/\s{2,}/)[0];
     const words = fragment.split(/\s+/).filter(Boolean);
-    if (words.length >= 2 && words.length <= 8) return words.join(' ');
+    const titleFragment = (words.length >= 2 && words.length <= 8) ? words.join(' ') : '';
 
-    // Last resort: the official ICEGATE description, unless it is meaningless
-    const official = String(officialDesc || '').trim().replace(/\s+/g, ' ');
-    if (official && !INDIA_DESC_GENERIC.has(official.toLowerCase())) {
-        return official.length > 90 ? `${official.slice(0, 90).trim()}…` : official;
+    let heuristic = '';
+    // Cake toppers/dolls are overwhelmingly moulded plastic when the listing
+    // states no material — say so explicitly ("Plastic cake topper") rather
+    // than leaving the category bare. (Paper/wood toppers state their material
+    // in the title and keep it via the branch below.)
+    if (!material && type === 'cake topper') heuristic = 'Plastic cake topper';
+    // Material + type from the title ("Plastic cake topper")
+    else if (material && type) heuristic = `${material} ${type}`.trim();
+    else if (type) heuristic = ((material ? `${material} ` : '') + type).trim();
+
+    return { heuristic, titleFragment, officialUsable, fragment, official };
+}
+
+// Semantic fallback catalogue: short category labels the title is matched
+// against with MiniLM embeddings when the regex heuristic finds no type.
+// Labels were chosen to read like the India Description column should.
+const INDIA_DESC_LABELS = [
+    'Plastic cake topper', 'party decoration', 'balloon', 'toy', 'doll',
+    'Metal water bottle', 'flask', 'Metal plant stand', 'stand', 'rack',
+    'T-shirt', 'hoodie', 'jeans trousers', 'backpack', 'handbag', 'wallet',
+    'mobile phone case', 'headphones', 'charger cable', 'smartwatch', 'watch',
+    'nuts', 'insect repellent', 'insecticide', 'herbal ayurvedic medicine',
+    'health supplement', 'masala spice mix', 'candy confectionery', 'chocolate',
+    'biscuit cookie', 'noodles pasta', 'sauce condiment', 'ghee clarified butter',
+    'soap', 'toothpaste', 'shampoo', 'hair oil', 'hair dye', 'moisturizer skin cream',
+    'lip balm lipstick', 'perfume', 'razor', 'bedsheet pillow', 'towel',
+    'frying pan', 'kitchen knife', 'tea', 'coconut shell product',
+    'shoes footwear', 'kitchen utensil', 'banana slicer kitchen gadget',
+    'vegetable chopper kitchen gadget', 'electric kettle appliance',
+    'hair dryer appliance', 'electric trimmer', 'mosquito killer lamp'
+];
+
+// Description precedence:
+//   1. heuristic (regex material+type — precise, instant, no model needed)
+//   2. MiniLM semantic label (only when the heuristic found no type and the
+//      similarity clears EMBED_LABEL_THRESHOLD)
+//   3. title fragment → usable official ICEGATE text → 'N/A'
+// Race note: withTimeout only stops *waiting*. If the model is still loading
+// (cold start can exceed the timeout), the queued embedTexts() call keeps
+// running in the background and warms the cache for the next request.
+async function buildIndiaDescriptionAsync(productTitle, officialDesc) {
+    const parts = buildIndiaDescription(productTitle, officialDesc) || {};
+    const base = parts.heuristic || parts.titleFragment || parts.officialUsable || parts.fragment || parts.official || 'N/A';
+    if (!EMBED_ENABLED || parts.heuristic) return base;
+    try {
+        const vecs = await withTimeout(
+            embedTexts([productTitle, ...INDIA_DESC_LABELS]),
+            EMBED_LOAD_TIMEOUT_MS,
+            null
+        );
+        if (!vecs || !vecs[0]) return base;
+        let best = null;
+        for (let i = 0; i < INDIA_DESC_LABELS.length; i++) {
+            const sim = cosineSimilarity(vecs[0], vecs[i + 1]);
+            if (!best || sim > best.sim) best = { label: INDIA_DESC_LABELS[i], sim };
+        }
+        if (best && best.sim >= EMBED_LABEL_THRESHOLD) {
+            const mat = (INDIA_DESC_MATERIALS.find(([, re]) => re.test(String(productTitle || ''))) || [])[0] || '';
+            // Avoid duplicating a material the label already carries
+            const labelHasMat = INDIA_DESC_MATERIALS.some(([m, re]) => re.test(best.label) && best.label.toLowerCase().startsWith(m.toLowerCase()));
+            const out = (mat && !labelHasMat) ? `${mat} ${best.label}` : best.label;
+            console.log(`IndiaDesc semantic: "${productTitle}" -> "${out}" (sim ${best.sim.toFixed(3)})`);
+            return out.charAt(0).toUpperCase() + out.slice(1);
+        }
+    } catch (e) {
+        console.warn('Semantic IndiaDesc fallback failed, using heuristic:', e.message);
     }
-    if (fragment) return fragment;
-    return official || 'N/A';
+    return base;
 }
 
 async function getIndiaData(hsCode, productTitle = '') {
@@ -1738,11 +1893,11 @@ async function getIndiaData(hsCode, productTitle = '') {
         if (!bestMatch) return null;
 
         const officialDesc = bestMatch.itc_desc || '';
+        // Meaningful category: heuristic first, MiniLM semantic fallback second.
+        const meaningfulDesc = await buildIndiaDescriptionAsync(productTitle, officialDesc);
         return {
             itcCode: bestMatch.itc_code || '',
-            // Meaningful, title-derived category for this product, e.g.
-            // "Plastic cake topper" — official ICEGATE text is kept alongside.
-            itcDesc: buildIndiaDescription(productTitle, officialDesc),
+            itcDesc: meaningfulDesc,
             itcDescOfficial: officialDesc,
             importPolicy: bestMatch.itchs_policy || '',
             indiaDuty: bestMatch.rta != null ? `${bestMatch.rta}%` : 'N/A',
@@ -1842,6 +1997,10 @@ app.get('/api/ping', (req, res) => {
         brain: HF_TOKEN ? `HuggingFace (${HF_MODEL})` : `OpenRouter (${OPENROUTER_MODEL})`,
         huggingFace: serviceHealth.huggingFace,
         openRouter: serviceHealth.openRouter,
+        // sentence-transformers/all-MiniLM-L6-v2 embeddings (local ONNX):
+        // 'ready' | 'loading' | 'failed' | 'disabled'
+        embeddings: EMBED_ENABLED ? embedderStatus : 'disabled',
+        embeddingModel: EMBED_MODEL,
         usitc: ENABLE_USITC ? serviceHealth.usitc : 'disabled',
         icegate: serviceHealth.icegate,
         gstzen: ENABLE_GSTZEN_VALIDATOR ? serviceHealth.gstzen : 'disabled'
@@ -2022,6 +2181,9 @@ app.post('/api/classify', async (req, res) => {
         let articleDescription = "";
         let productName = productTitle;
         let rate = "Unknown";
+        // Declared here (not inside the classification branch) so the response
+        // builder can always read it — previously this caused fastTaxonomy: null.
+        let identifiedCategory = "";
 
         if (overrideHsCode) {
             // We have a manual override!
@@ -2046,7 +2208,7 @@ app.post('/api/classify', async (req, res) => {
         let targetHeadings = [];
         let allowedChapters = null;
         let curatedFallback = [];
-        let identifiedCategory = "";
+        // identifiedCategory is hoisted to the handler scope above.
 
         // Short titles: expand into a customs-ready description before matching
         const wordCount = productTitle.trim().split(/\s+/).filter(Boolean).length;
@@ -2149,21 +2311,43 @@ app.post('/api/classify', async (req, res) => {
             });
         }
 
-        // Deduplicate candidates
+        // Deduplicate candidates (keep the curated flag if ANY occurrence had it)
         const uniqueCandidatesMap = new Map();
         for (const c of allCandidates) {
             const normCode = String(c.code).replace(/\./g, '');
-            if (!uniqueCandidatesMap.has(normCode)) {
+            const existing = uniqueCandidatesMap.get(normCode);
+            if (!existing) {
                 uniqueCandidatesMap.set(normCode, {
                     code: normCode,
-                    description: c.desc || c.description || ''
+                    description: c.desc || c.description || '',
+                    _curated: Boolean(c._curated)
                 });
+            } else if (c._curated) {
+                existing._curated = true;
             }
         }
 
         // Rank candidates: Give highest priority to exact 4-digit heading matches,
-        // CURATED FALLBACK candidates (from taxonomy rules), and title keyword matches
-        const scoredCandidates = Array.from(uniqueCandidatesMap.values()).map(c => {
+        // CURATED FALLBACK candidates (from taxonomy rules), and title keyword matches.
+        // MiniLM cosine similarity (title vs candidate description) is a bounded
+        // tie-breaker (+0..60) — never enough to override heading/curated signals.
+        const uniqueCandidates = Array.from(uniqueCandidatesMap.values());
+        let embedSims = null;
+        if (EMBED_ENABLED && uniqueCandidates.length > 0) {
+            try {
+                // Short wait by design: ranking is a best-effort tie-breaker only.
+                // Cold model load is allowed to finish in the background (the
+                // promise is not cancelled) so later requests benefit.
+                embedSims = await withTimeout(
+                    embedTexts([productTitle, ...uniqueCandidates.map(c => c.description || c.code)]),
+                    12000,
+                    null
+                );
+            } catch (e) {
+                console.warn('Embedding ranking skipped:', e.message);
+            }
+        }
+        const scoredCandidates = uniqueCandidates.map((c, idx) => {
             let score = 0;
             const h4 = c.code.substring(0, 4);
             const ch2 = c.code.substring(0, 2);
@@ -2178,6 +2362,9 @@ app.post('/api/classify', async (req, res) => {
                 if (w.length > 2 && !STOPWORDS.has(w) && descLower.includes(w)) {
                     score += 15;
                 }
+            }
+            if (embedSims && embedSims[0] && embedSims[idx + 1]) {
+                score += Math.max(0, cosineSimilarity(embedSims[0], embedSims[idx + 1])) * 60;
             }
             return { ...c, score };
         });
@@ -2347,6 +2534,8 @@ app.post('/api/classify', async (req, res) => {
 
         // ── Step 4: Fetch rate using the VALIDATED code ──
         let indiaData = null;
+        // Meaningful India Description is resolved just below (needs the
+        // async semantic fallback); used when ICEGATE data is unavailable.
         let gstzenValidation = null;
         if (hsCode) {
             console.log(`Step 4: Fetching Duty Rate for validated code: ${hsCode}...`);
@@ -2376,15 +2565,20 @@ app.post('/api/classify', async (req, res) => {
 
         const finalResult = `product name: ${productName}\nHS Code: ${hsCode}\narticle description: ${articleDescription}\ngeneral duty rate: ${rate}`;
 
-        // identifiedCategory is scoped to the classify handler; default to null if absent
-        const fastTaxId = typeof identifiedCategory !== 'undefined' ? identifiedCategory : null;
+        // If ICEGATE gave no India data, still produce a meaningful description.
+        if (!indiaData) {
+            const fallbackDesc = await buildIndiaDescriptionAsync(productTitle, '');
+            indiaData = { itcCode: 'N/A', itcDesc: fallbackDesc, itcDescOfficial: '', importPolicy: 'N/A', indiaDuty: 'N/A', uqc: 'N/A' };
+        }
+
+        const fastTaxId = identifiedCategory || null;
         const structuredData = {
             productName,
             ...(listing && { listing }),
             hsCode,
             articleDescription,
             dutyRate: rate,
-            india: indiaData || { itcCode: 'N/A', itcDesc: buildIndiaDescription(productTitle, ''), itcDescOfficial: '', importPolicy: 'N/A', indiaDuty: 'N/A', uqc: 'N/A' },
+            india: indiaData,
             gstzen: gstzenValidation || { valid: null, description: '', gstRate: '', error: 'GSTZen validator not enabled' },
             fastTaxonomy: fastTaxId
         };
@@ -2464,6 +2658,13 @@ app.listen(PORT, () => {
     
     // Start the keep-alive worker initially
     resetKeepAlive();
+
+    // Warm the local embedding model in the background so the first classify
+    // doesn't pay the cold load/download. Fire-and-forget; failures just
+    // disable embeddings (status stays observable via /api/ping).
+    if (EMBED_ENABLED) {
+        loadEmbedder().catch(() => {});
+    }
 });
 
 module.exports = app;
