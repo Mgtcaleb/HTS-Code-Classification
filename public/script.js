@@ -360,14 +360,14 @@ document.addEventListener('DOMContentLoaded', () => {
         const activeTab = document.querySelector('.input-tab.active');
         const activeMethod = activeTab ? activeTab.dataset.method : 'textarea';
         
-        let items = [];
+        let rawItems = [];
         if (activeMethod === 'csv') {
-            items = csvItems;
+            rawItems = csvItems;
         } else {
             const text = textarea.value.trim();
-            items = text.split('\n').map(s => s.trim()).filter(s => s.length > 0);
+            rawItems = text.split('\n').map(s => s.trim()).filter(s => s.length > 0);
         }
-        
+
         // Fallback: an uploaded CSV should classify even if the active-tab
         // state ever desyncs from the uploaded file.
         if (rawItems.length === 0 && csvItems.length > 0) rawItems = csvItems;
@@ -478,7 +478,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 let response = await fetch('/api/classify', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ productTitle: items[i] })
+                    body: JSON.stringify({ productTitle: workingItems[i] })
                 });
 
                 // Transient bulk failures (free-tier 429/timeout during heading
@@ -493,7 +493,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         const retry = await fetch('/api/classify', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ productTitle: items[i] })
+                            body: JSON.stringify({ productTitle: workingItems[i] })
                         });
                         if (retry.ok) response = retry;
                     }
