@@ -377,8 +377,13 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
-        // Pre-process items: scrape Amazon.in URLs for title & image first
-        const classifiedItems = await preprocessItems(rawItems);
+        // Pre-process items: scrape Amazon.in URLs for title & image first (non-blocking)
+        let classifiedItems = rawItems.map(item => ({ original: item, title: item, isAmazon: false }));
+        try {
+            classifiedItems = await preprocessItems(rawItems);
+        } catch (err) {
+            console.warn('Amazon pre-scrape failed, classifying with original titles:', err);
+        }
 
         // UI Reset
         submitBtn.disabled = true;
@@ -391,10 +396,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Initialize rows
         const rows = [];
-        items.forEach((item, index) => {
+        classifiedItems.forEach((item, index) => {
             const tr = document.createElement('tr');
             tr.innerHTML = `
-                <td>${escapeHTML(item)}</td>
+                <td>${escapeHTML(item.title || item.original)}</td>
                 <td>${escapeHTML(destinationName)}</td>
                 <td class="col-refined">-</td>
                 <td class="col-desc">-</td>
@@ -403,7 +408,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <td class="col-policy">-</td>
                 <td class="col-bcd">-</td>
                 <td class="col-status"><span class="status-badge status-pending">Pending</span></td>
-                <td class="col-actions"><button type="button" class="teach-btn hidden" data-title="${escapeHTML(item)}">✏️ Teach</button></td>
+                <td class="col-actions"><button type="button" class="teach-btn hidden" data-title="${escapeHTML(item.title || item.original)}">✏️ Teach</button></td>
             `;
             resultsBody.appendChild(tr);
             rows.push(tr);
@@ -422,7 +427,9 @@ document.addEventListener('DOMContentLoaded', () => {
         let successCount = 0;
         let errorCount = 0;
         let detailCount = 0;
-        const totalItems = items.length;
+        // Use classified items (scraped Amazon titles fall back to originals)
+        const workingItems = classifiedItems.map(c => c.title || c.original || '');
+        const totalItems = workingItems.length;
         const startTime = Date.now();
 
         stopBtn.classList.remove('hidden');
