@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Log in | HS Code Classifier</title>
+    <meta name="description" content="Log in to the HS Code Classifier workspace.">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css?v=3.3">
+    
+    <!-- Favicon & App Icons -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="/favicon-180.png">
+    <meta name="theme-color" content="#34D399">
+    <meta name="msapplication-TileColor" content="#34D399">
+</head>
+<body class="login-page">
+    <main class="login-shell">
+        <a class="login-brand" href="/" aria-label="HS Code Classifier home">
+            <span class="brand-mark"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2L2 7l10 5 10-5-10-5z"></path><path d="M2 17l10 5 10-5"></path><path d="M2 12l10 5 10-5"></path></svg></span>
+            <span>HS Classifier</span>
+        </a>
+
+        <section class="login-card" aria-labelledby="login-title">
+            <p class="eyebrow eyebrow-light"><span class="eyebrow-dot"></span>Welcome back</p>
+            <h1 id="login-title">Log in</h1>
+            <p class="login-sub">Access your classification workspace, saved corrections and bulk batches.</p>
+
+            <div id="login-alert" class="login-alert hidden" role="alert"></div>
+            <p id="login-notice" class="login-notice hidden" role="status"></p>
+
+            <form id="login-form" novalidate>
+                <div class="form-control-group">
+                    <label for="login-email" class="form-label">Email</label>
+                    <input id="login-email" name="email" type="email" autocomplete="email" class="login-input" placeholder="you@company.com" required aria-describedby="email-error">
+                    <p id="email-error" class="field-error hidden">Enter a valid email address.</p>
+                </div>
+
+                <div class="form-control-group">
+                    <label for="login-password" class="form-label">Password</label>
+                    <div class="password-field">
+                        <input id="login-password" name="password" type="password" autocomplete="current-password" class="login-input" placeholder="Enter your password" required aria-describedby="password-error">
+                        <button type="button" id="toggle-password" class="password-toggle" aria-label="Show password" aria-pressed="false">Show</button>
+                    </div>
+                    <p id="password-error" class="field-error hidden">Enter your password.</p>
+                </div>
+
+                <div class="login-row">
+                    <label class="remember-label" for="remember-me">
+                        <input type="checkbox" id="remember-me"> Remember me
+                    </label>
+                    <a href="#" class="login-text-link" data-placeholder-link="Password reset">Forgot password?</a>
+                </div>
+
+                <button type="submit" id="login-submit" class="action-btn action-btn-dark login-submit">
+                    <span class="btn-label" id="login-btn-label">Log in</span>
+                    <span class="btn-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg></span>
+                    <span id="login-spinner" class="btn-spinner spinner hidden"></span>
+                </button>
+            </form>
+
+            <div class="login-divider"><span>or continue with</span></div>
+            <div class="login-sso">
+                <button type="button" class="login-sso-btn" data-provider="Google"><span class="sso-mark" aria-hidden="true">G</span> Google</button>
+                <button type="button" class="login-sso-btn" data-provider="Microsoft"><span class="sso-mark" aria-hidden="true">M</span> Microsoft</button>
+            </div>
+
+            <p class="login-signup">New to HS Classifier? <a href="#" class="login-text-link" data-placeholder-link="Sign up">Create an account</a></p>
+            <p class="login-demo">Demo login — no account is checked yet. Use any email and a password to continue.</p>
+        </section>
+
+        <a class="login-back" href="/">&larr; Back to home</a>
+    </main>
+
+    <script src="login.js?v=1.0"></script>
+</body>
+</html>

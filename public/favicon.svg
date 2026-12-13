@@ -1,0 +1,56 @@
+<svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <!-- Glassmorphism background -->
+  <circle cx="16" cy="16" r="15" fill="url(#glassGradient)" stroke="url(#glassStroke)" stroke-width="1"/>
+  
+  <!-- BuddyDrop icon: Two connected droplets -->
+  <g transform="translate(16, 16)">
+    <!-- Left droplet -->
+    <path d="M-6 -2 
+             C-6 -5 -3 -7 0 -7 
+             C3 -7 6 -5 6 -2 
+             C6 1 3 4 0 6 
+             C-3 4 -6 1 -6 -2Z" 
+          fill="url(#dropGradient1)"/>
+    
+    <!-- Right droplet -->
+    <path d="M2 -2 
+             C2 -5 5 -7 8 -7 
+             C11 -7 14 -5 14 -2 
+             C14 1 11 4 8 6 
+             C5 4 2 1 2 -2Z" 
+          fill="url(#dropGradient2)"/>
+    
+    <!-- Connecting bridge -->
+    <path d="M6 -2 Q8 0 8 -2" 
+          stroke="#34D399" 
+          stroke-width="2" 
+          stroke-linecap="round"
+          fill="none"/>
+    
+    <!-- Sparkle points -->
+    <circle cx="0" cy="5" r="1.2" fill="#34D399" opacity="0.9"/>
+    <circle cx="8" cy="5" r="1.2" fill="#34D399" opacity="0.9"/>
+  </g>
+
+  <defs>
+    <radialGradient id="glassGradient" cx="50%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.2"/>
+      <stop offset="100%" stop-color="#34D399" stop-opacity="0.08"/>
+    </radialGradient>
+    
+    <linearGradient id="glassStroke" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.4"/>
+      <stop offset="100%" stop-color="#34D399" stop-opacity="0.3"/>
+    </linearGradient>
+
+    <radialGradient id="dropGradient1" cx="30%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </radialGradient>
+
+    <radialGradient id="dropGradient2" cx="70%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </radialGradient>
+  </defs>
+</svg>

@@ -39,6 +39,9 @@ const openai = new OpenAI({
   apiKey: process.env.OPENROUTER_API_KEY || 'missing_key',
 });
 
+// Scrape.do API key for Amazon product scraping
+const SCRAPEDO_API_KEY = (process.env.SCRAPEDO_API_KEY || '').replace(/['\"]/g, '').trim();
+
 // Initialize Hugging Face AI Brain (Qwen/Qwen3.8-2.4T-A95B)
 // Prefer OpenRouter when configured; retain Hugging Face for HF-only setups.
 const useOpenRouter = Boolean(process.env.OPENROUTER_API_KEY && process.env.OPENROUTER_API_KEY !== 'missing_key');
@@ -2101,6 +2104,138 @@ function resetKeepAlive() {
     }, 840000);
 }
 
+// ── Scrape.do endpoint: fetch Amazon product title & image ──────────
+app.post('/api/scrape-amazon', async (req, res) => {
+    try {
+        const { url } = req.body || {};
+        if (!url || typeof url !== 'string') {
+            return res.status(400).json({ error: 'Missing or invalid "url" in request body' });
+        }
+
+        // Validate it's an Amazon.in URL
+        const parsed = new URL(url.startsWith('http') ? url : `https://${url}`);
+        if (!/amazon\.in$/i.test(parsed.hostname)) {
+            return res.status(400).json({ error: 'Only Amazon.in URLs are supported' });
+        }
+
+        if (!SCRAPEDO_API_KEY) {
+            return res.status(503).json({ error: 'Scrape.do API key not configured on server' });
+        }
+
+        // Build Scrape.do request URL
+        const targetUrl = encodeURIComponent(parsed.href);
+        const scrapeUrl = `https://api.scrape.do/?token=${SCRAPEDO_API_KEY}&url=${targetUrl}&render=true&super=true`;
+
+        console.log(`Scraping Amazon product via Scrape.do: ${parsed.href}`);
+
+        const response = await fetch(scrapeUrl, {
+            method: 'GET',
+            headers: { 'Accept': 'text/html' },
+            signal: AbortSignal.timeout(30000)
+        });
+
+        if (!response.ok) {
+            const errText = await response.text().catch(() => '');
+            console.error('Scrape.do error:', response.status, errText);
+            return res.status(502).json({ error: `Scrape.do request failed: ${response.status}` });
+        }
+
+        const html = await response.text();
+
+        // Extract product title and first image from Amazon HTML
+        const { title, image } = extractAmazonProduct(html);
+
+        if (!title) {
+            return res.status(422).json({ error: 'Could not extract product title from page' });
+        }
+
+        return res.json({ title, image, url: parsed.href });
+
+    } catch (err) {
+        console.error('/api/scrape-amazon error:', err);
+        return res.status(500).json({ error: err.message || 'Internal server error' });
+    }
+});
+
+// Helper to extract product title and primary image from Amazon HTML
+function extractAmazonProduct(html) {
+    // Strategy 1: #productTitle span
+    let title = html.match(/<span\b[^>]*\bid=["']productTitle["'][^>]*>([^<]+)<\/span>/i)?.[1];
+
+    // Strategy 2: h1 with product title
+    if (!title) {
+        title = html.match(/<h1\b[^>]*\bid=["']title["'][^>]*>([^<]+)<\/h1>/i)?.[1];
+    }
+
+    // Strategy 3: og:title meta
+    if (!title) {
+        const ogMatch = html.match(/<meta\b[^>]*\bproperty=["']og:title["'][^>]*\bcontent=["']([^"']+)["']/i);
+        title = ogMatch?.[1];
+    }
+
+    // Strategy 4: twitter:title meta
+    if (!title) {
+        const twMatch = html.match(/<meta\b[^>]*\bname=["']twitter:title["'][^>]*\bcontent=["']([^"']+)["']/i);
+        title = twMatch?.[1];
+    }
+
+    // Clean up title
+    if (title) {
+        title = title
+            .replace(/&amp;/g, '&')
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;|&apos;/g, "'")
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 500);
+    }
+
+    // Extract primary product image
+    // Strategy 1: #landingImage data-old-hires or src
+    let image = html.match(/<img\b[^>]*\bid=["']landingImage["'][^>]*\bdata-old-hires=["']([^"']+)["']/i)?.[1]
+        || html.match(/<img\b[^>]*\bid=["']landingImage["'][^>]*\bsrc=["']([^"']+)["']/i)?.[1];
+
+    // Strategy 2: #imgTagWrapperId img
+    if (!image) {
+        image = html.match(/<div\b[^>]*\bid=["']imgTagWrapperId["'][^>]*>[\s\S]*?<img\b[^>]*\bsrc=["']([^"']+)["']/i)?.[1];
+    }
+
+    // Strategy 3: First large product image in the gallery
+    if (!image) {
+        const imgMatches = [...html.matchAll(/<img\b[^>]*\bsrc=["']([^"']*media-amazon\.com[^"']+)["']/gi)];
+        // Prefer larger images (SX/ SY / SL suffixes)
+        const sorted = imgMatches
+            .map(m => m[1])
+            .filter(u => /\.(jpg|jpeg|png|webp)/i.test(u))
+            .sort((a, b) => {
+                const aScore = /_S[LXY]\d+_/.test(a) ? 10 : /_SX\d+_/.test(a) ? 5 : 0;
+                const bScore = /_S[LXY]\d+_/.test(b) ? 10 : /_SX\d+_/.test(b) ? 5 : 0;
+                return bScore - aScore;
+            });
+        image = sorted[0];
+    }
+
+    // Strategy 4: og:image
+    if (!image) {
+        image = html.match(/<meta\b[^>]*\bproperty=["']og:image["'][^>]*\bcontent=["']([^"']+)["']/i)?.[1];
+    }
+
+    // Normalize Amazon image URL
+    if (image) {
+        image = image
+            .replace(/^https?:\/{3,}/, 'https://')
+            .replace(/^https?:\/\/\/\//, 'https://');
+        // Standardize to SX500 for consistent sizing
+        if (/media-amazon\.com/i.test(image)) {
+            image = image.replace(/(\._[A-Z0-9,_]+_)(?=\.(?:jpg|jpeg|png|webp))/i, '._SX500_');
+        }
+    }
+
+    return { title, image };
+}
+
 app.post('/api/classify', async (req, res) => {
     console.log('Received request with body:', req.body);
     
@@ -2583,7 +2718,17 @@ app.post('/api/classify', async (req, res) => {
             fastTaxonomy: fastTaxId
         };
 
-        const responsePayload = { result: finalResult, data: structuredData };
+        // Add backward-compatible fields at data root for test/contract compatibility
+        const responsePayload = {
+            result: finalResult,
+            data: {
+                ...structuredData,
+                itcCode: structuredData.india?.itcCode,
+                indiaDescription: structuredData.india?.itcDesc,
+                importPolicy: structuredData.india?.importPolicy,
+                indiaDuty: structuredData.india?.indiaDuty,
+            },
+        };
 
         // ── Cache the result ──
         resultCache.set(cacheKey, responsePayload);

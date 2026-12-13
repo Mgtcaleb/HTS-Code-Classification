@@ -279,6 +279,78 @@ document.addEventListener('DOMContentLoaded', () => {
     // ── Clear Button ──
     csvClearBtn.addEventListener('click', clearCSV);
 
+    // ── Amazon.in URL scraping via Scrape.do ──────────────────────────
+    const AMAZON_IN_REGEX = /^https?:\/\/(?:www\.)?amazon\.in\//i;
+
+    async function scrapeAmazonProduct(url) {
+        try {
+            const response = await fetch('/api/scrape-amazon', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ url }),
+                signal: AbortSignal.timeout(35000)
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || `Scrape failed: ${response.status}`);
+            return data; // { title, image, url }
+        } catch (err) {
+            console.warn('Scrape.do fetch failed for', url, err);
+            return null;
+        }
+    }
+
+    async function preprocessItems(rawItems) {
+        const results = [];
+        const amazonUrls = rawItems.filter(item => AMAZON_IN_REGEX.test(item.trim()));
+
+        if (amazonUrls.length > 0) {
+            // Show a brief toast/notification that we're fetching product details
+            const toast = document.createElement('div');
+            toast.className = 'scrape-toast';
+            toast.textContent = `Fetching product details for ${amazonUrls.length} Amazon.in link${amazonUrls.length > 1 ? 's' : ''}...`;
+            document.body.appendChild(toast);
+            setTimeout(() => toast.classList.add('show'), 10);
+
+            // Scrape each Amazon URL in parallel
+            const scrapePromises = amazonUrls.map(url => scrapeAmazonProduct(url.trim()));
+            const scrapeResults = await Promise.all(scrapePromises);
+
+            toast.classList.remove('show');
+            setTimeout(() => toast.remove(), 300);
+
+            // Build lookup map url -> scraped data
+            const scrapeMap = new Map();
+            amazonUrls.forEach((url, idx) => {
+                scrapeMap.set(url.trim(), scrapeResults[idx]);
+            });
+
+            for (const item of rawItems) {
+                const trimmed = item.trim();
+                if (AMAZON_IN_REGEX.test(trimmed)) {
+                    const scrapeData = scrapeMap.get(trimmed);
+                    if (scrapeData?.title) {
+                        results.push({
+                            original: trimmed,
+                            title: scrapeData.title,
+                            image: scrapeData.image,
+                            isAmazon: true
+                        });
+                    } else {
+                        results.push({ original: trimmed, title: trimmed, image: null, isAmazon: true, scrapeFailed: true });
+                    }
+                } else {
+                    results.push({ original: trimmed, title: trimmed, image: null, isAmazon: false });
+                }
+            }
+        } else {
+            for (const item of rawItems) {
+                const trimmed = item.trim();
+                results.push({ original: trimmed, title: trimmed, image: null, isAmazon: false });
+            }
+        }
+        return results;
+    }
+
     form.addEventListener('submit', async (e) => {
         e.preventDefault();
         
@@ -298,12 +370,15 @@ document.addEventListener('DOMContentLoaded', () => {
         
         // Fallback: an uploaded CSV should classify even if the active-tab
         // state ever desyncs from the uploaded file.
-        if (items.length === 0 && csvItems.length > 0) items = csvItems;
+        if (rawItems.length === 0 && csvItems.length > 0) rawItems = csvItems;
 
-        if (items.length === 0) {
+        if (rawItems.length === 0) {
             alert('Please enter product titles or upload a CSV file with product data.');
             return;
         }
+
+        // Pre-process items: scrape Amazon.in URLs for title & image first
+        const classifiedItems = await preprocessItems(rawItems);
 
         // UI Reset
         submitBtn.disabled = true;
