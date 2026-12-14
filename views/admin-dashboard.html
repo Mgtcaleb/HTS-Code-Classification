@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Site Analytics | HTS Code Classifier</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=SF+Mono&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/style.css?v=3.4">
+    <link rel="stylesheet" href="/admin-dashboard.css?v=1.0">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <meta name="theme-color" content="#34D399">
+</head>
+<body class="admin-dashboard-page">
+    <main class="admin-dashboard-shell hidden" id="dashboard">
+        <a class="login-brand" href="/" aria-label="HTS Code Classifier home">
+            <span class="brand-mark"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2L2 7l10 5 10-5-10-5z"></path><path d="M2 17l10 5 10-5"></path><path d="M2 12l10 5 10-5"></path></svg></span>
+            <span>Admin Console</span>
+        </a>
+        <div class="admin-head">
+            <div>
+                <h1>Analytics overview</h1>
+                <p class="admin-subtitle">Traffic, engagement, classifications and feedback across your site.</p>
+            </div>
+            <div class="analytics-toolbar">
+                <label for="analytics-range">Period</label>
+                <select id="analytics-range"><option value="7">Last 7 days</option><option value="28" selected>Last 28 days</option><option value="90">Last 90 days</option><option value="365">Last 12 months</option></select>
+                <button class="btn-sm" id="analytics-refresh">Refresh</button>
+                <button class="admin-signout" id="signout-btn">Sign out</button>
+            </div>
+        </div>
+        <div id="analytics-error" class="analytics-error hidden" role="alert"></div>
+        <section class="analytics-grid" aria-label="Key metrics">
+            <article class="analytics-card"><div class="stat-value" id="metric-views">—</div><div class="stat-label">Page views</div><div class="metric-change">All recorded pages</div></article>
+            <article class="analytics-card"><div class="stat-value" id="metric-visitors">—</div><div class="stat-label">Unique visitors</div><div class="metric-change">Distinct browser IDs</div></article>
+            <article class="analytics-card"><div class="stat-value" id="metric-sessions">—</div><div class="stat-label">Sessions</div><div class="metric-change">Browser sessions</div></article>
+            <article class="analytics-card"><div class="stat-value" id="metric-bounce">—</div><div class="stat-label">Bounce rate</div><div class="metric-change">Sessions with one page view</div></article>
+            <article class="analytics-card"><div class="stat-value" id="metric-duration">—</div><div class="stat-label">Avg. session</div><div class="metric-change">Time between page views</div></article>
+            <article class="analytics-card"><div class="stat-value" id="metric-classifications">—</div><div class="stat-label">Classifications</div><div class="metric-change" id="metric-classification-success">—</div></article>
+            <article class="analytics-card"><div class="stat-value" id="metric-events">—</div><div class="stat-label">Events</div><div class="metric-change">Clicks and product actions</div></article>
+            <article class="analytics-card"><div class="stat-value" id="metric-feedback">—</div><div class="stat-label">Feedback</div><div class="metric-change" id="metric-rating">Average rating —</div></article>
+            <article class="analytics-card"><div class="stat-value" id="metric-logins">—</div><div class="stat-label">Admin logins</div><div class="metric-change" id="metric-failed-logins">— failed attempts</div></article>
+        </section>
+        <div class="analytics-panels">
+            <section class="chart-card"><h2>Traffic and classifications</h2><div class="chart-legend"><span><i class="legend-dot" style="background:#10b981"></i>Page views</span><span><i class="legend-dot" style="background:#6366f1"></i>Visitors</span><span><i class="legend-dot" style="background:#f59e0b"></i>Classifications</span></div><svg id="traffic-chart" class="traffic-chart" viewBox="0 0 900 280" role="img" aria-label="Daily page views, visitors and classifications"><text x="50%" y="50%" text-anchor="middle" fill="#71717a">Loading analytics…</text></svg></section>
+            <section class="chart-card"><h2>Top events</h2><ol class="rank-list" id="rank-events"></ol></section>
+        </div>
+        <div class="analytics-rank-grid">
+            <section class="rank-card"><h2>Top pages</h2><ol class="rank-list" id="rank-pages"></ol></section>
+            <section class="rank-card"><h2>Countries</h2><ol class="rank-list" id="rank-countries"></ol></section>
+            <section class="rank-card"><h2>Traffic sources</h2><ol class="rank-list" id="rank-sources"></ol></section>
+            <section class="rank-card"><h2>Devices</h2><ol class="rank-list" id="rank-devices"></ol></section>
+            <section class="rank-card"><h2>Browsers</h2><ol class="rank-list" id="rank-browsers"></ol></section>
+        </div>
+        <nav class="admin-tabs" aria-label="Analytics detail tables">
+            <button class="admin-tab active" data-table="visits">Visits</button><button class="admin-tab" data-table="events">Events</button><button class="admin-tab" data-table="feedback">Feedback</button><button class="admin-tab" data-table="logins">Admin logins</button>
+        </nav>
+        <div class="data-panel active" id="panel-visits"><div class="refresh"><button class="btn-sm" onclick="loadTable('visits')">Refresh rows</button></div><div class="table-scroll"><table id="tbl-visits"><thead><tr><th>Time</th><th>IP</th><th>Country</th><th>Path</th><th>Device</th><th>Browser</th><th>Referer</th></tr></thead><tbody></tbody></table></div></div>
+        <div class="data-panel" id="panel-events"><div class="refresh"><button class="btn-sm" onclick="loadTable('events')">Refresh rows</button></div><div class="table-scroll"><table id="tbl-events"><thead><tr><th>Time</th><th>IP</th><th>Country</th><th>Event</th><th>Category</th><th>Label</th><th>Value</th><th>Path</th></tr></thead><tbody></tbody></table></div></div>
+        <div class="data-panel" id="panel-feedback"><div class="refresh"><button class="btn-sm" onclick="loadTable('feedback')">Refresh rows</button></div><div class="table-scroll"><table id="tbl-feedback"><thead><tr><th>Time</th><th>Rating</th><th>Country</th><th>Message</th><th>Email</th><th>Page</th></tr></thead><tbody></tbody></table></div></div>
+        <div class="data-panel" id="panel-logins"><div class="refresh"><button class="btn-sm" onclick="loadTable('logins')">Refresh rows</button></div><div class="table-scroll"><table id="tbl-logins"><thead><tr><th>Time</th><th>Email</th><th>IP</th><th>Country</th><th>Success</th></tr></thead><tbody></tbody></table></div></div>
+        <p class="login-note">Analytics are first-party and stored in your Supabase project. IP address, country (when provided by the hosting proxy), device/browser, referrer, page views, and product-action events are collected. Product titles are not saved in analytics.</p>
+    </main>
+    <script src="/admin-dashboard.js?v=1.0"></script>
+</body>
+</html>

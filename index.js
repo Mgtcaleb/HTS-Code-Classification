@@ -118,6 +118,17 @@ app.get('/admin', (req, res) => {
     res.sendFile(`${__dirname}/public/admin.html`);
 });
 
+app.get('/admin/dashboard', (req, res) => {
+    const sid = getAdminSessionId(req);
+    const session = sid && adminSessions.get(sid);
+    if (!session || session.expiresAt <= Date.now()) {
+        if (sid) adminSessions.delete(sid);
+        return res.redirect(302, '/admin');
+    }
+    if (session.mustChangePassword) return res.redirect(302, '/admin');
+    return res.sendFile(`${__dirname}/views/admin-dashboard.html`);
+});
+
 // Initialize OpenAI SDK using OpenRouter's base URL
 const openai = new OpenAI({
   baseURL: 'https://openrouter.ai/api/v1',
