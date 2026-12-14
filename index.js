@@ -286,6 +286,32 @@ const TARIFF_YEAR = '2024';
 // ── In-memory cache for ICEGATE heading lookups (0ms for repeated headings in bulk) ──
 const icegateHeadingCache = new Map();
 
+async function fetchIcegateJson(url, timeoutMs = 5000) {
+    let lastIssue = 'no response';
+    for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+            const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+            const body = await response.text();
+            if (!response.ok) {
+                lastIssue = `HTTP ${response.status}`;
+            } else {
+                try {
+                    const data = JSON.parse(body);
+                    if (data && typeof data === 'object') return data;
+                    lastIssue = 'response was not a JSON object';
+                } catch {
+                    lastIssue = `non-JSON response: ${body.slice(0, 100).replace(/\s+/g, ' ')}`;
+                }
+            }
+        } catch (error) {
+            lastIssue = error.message || 'request failed';
+        }
+        if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    console.warn(`ICEGate response unavailable after retry: ${lastIssue}`);
+    return null;
+}
+
 /**
  * Fetch official 8-digit tariff lines directly from ICEGATE by 4-digit heading
  */
@@ -297,9 +323,8 @@ async function searchIcegateByHeading(heading) {
     }
 
     try {
-        const response = await fetch(`https://www.icegate.gov.in/Webappl/Desc_details_itchs?cth=${h4}&item_desc=`, { signal: AbortSignal.timeout(5000) });
-        if (!response.ok) return [];
-        const data = await response.json();
+        const data = await fetchIcegateJson(`https://www.icegate.gov.in/Webappl/Desc_details_itchs?cth=${h4}&item_desc=`);
+        if (!data) return [];
         const items = data.rsAllCth || [];
 
         // ICEGATE returns parent headings (4/6 digits) alongside 8-digit
@@ -1386,9 +1411,8 @@ async function icegateKeywordRescue(title) {
             // cth= MUST be present (empty): without it ICEGATE throws a
             // NullPointerException and keyword rescue always returns nothing.
             const url = `https://www.icegate.gov.in/Webappl/Desc_details_itchs?cth=&item_desc=${encodeURIComponent(keyword)}`;
-            const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
-            if (!response.ok) continue;
-            const data = await response.json();
+            const data = await fetchIcegateJson(url, 8000);
+            if (!data) continue;
             const items = data.rsAllCth || [];
             const norm = filterIcegateCandidates(items.map(i => ({
                 code: i.itc_code,
@@ -1720,9 +1744,8 @@ async function getIndiaData(hsCode, productTitle = '') {
         const cleanHs = (hsCode || '').replace(/\./g, '').trim();
         if (!cleanHs) return null;
 
-        const response = await fetch(`https://www.icegate.gov.in/Webappl/Desc_details_itchs?cth=${cleanHs}&item_desc=`, { signal: AbortSignal.timeout(5000) });
-        if (!response.ok) return null;
-        const data = await response.json();
+        const data = await fetchIcegateJson(`https://www.icegate.gov.in/Webappl/Desc_details_itchs?cth=${cleanHs}&item_desc=`);
+        if (!data) return null;
         let items = data.rsAllCth || [];
         if (items.length === 0) return null;
 
