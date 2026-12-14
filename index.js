@@ -61,6 +61,12 @@ app.use((req, res, next) => {
 
 app.use(express.static('public'));
 
+// Serve the AdSense seller declaration explicitly as well as from public/ads.txt
+// so the crawler endpoint remains available if static-file routing changes.
+app.get('/ads.txt', (req, res) => {
+    res.type('text/plain').send('google.com, pub-6410599951379719, DIRECT, f08c47fec0942fa0\n');
+});
+
 function getAnalyticsContext(req) {
     const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
     const ip = String(req.ip || forwarded || '').replace(/^::ffff:/, '').slice(0, 45) || null;
