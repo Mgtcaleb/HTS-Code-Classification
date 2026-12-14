@@ -28,6 +28,11 @@ app.use((req, res, next) => {
 
 app.use(express.static('public'));
 
+// Serve the admin console at its clean URL as well as /admin.html.
+app.get('/admin', (req, res) => {
+    res.sendFile(`${__dirname}/public/admin.html`);
+});
+
 // Initialize OpenAI SDK using OpenRouter's base URL
 const openai = new OpenAI({
   baseURL: 'https://openrouter.ai/api/v1',
@@ -1718,6 +1723,36 @@ app.get('/api/ping', (req, res) => {
 });
 
 // ── Scrape.do endpoint: fetch Amazon product title & image ──────────
+async function scrapeAmazonProduct(url) {
+    if (!SCRAPEDO_API_KEY) throw new Error('Scrape.do API key not configured');
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' || !/^(?:www\.)?amazon\.in$/i.test(parsed.hostname)
+        || parsed.port || parsed.username || parsed.password) {
+        throw new Error('Only Amazon.in product URLs are supported');
+    }
+    const asin = extractAsin(parsed.href);
+    if (!asin) throw new Error('Amazon URL does not contain a valid product ASIN');
+
+    // Remove referral/search parameters; the ASIN identifies the product.
+    const targetUrl = `https://${parsed.hostname}/dp/${asin}`;
+    const scrapeUrl = new URL('https://api.scrape.do/');
+    scrapeUrl.searchParams.set('token', SCRAPEDO_API_KEY);
+    scrapeUrl.searchParams.set('url', targetUrl);
+    scrapeUrl.searchParams.set('render', 'true');
+    scrapeUrl.searchParams.set('super', 'true');
+    const response = await fetch(scrapeUrl, {
+        headers: { 'Accept': 'text/html' },
+        signal: AbortSignal.timeout(30000)
+    });
+    if (!response.ok) {
+        const errText = await response.text().catch(() => '');
+        console.error('Scrape.do error:', response.status, errText);
+        throw new Error(`Scrape.do request failed: ${response.status}`);
+    }
+    const product = extractAmazonProduct(await response.text());
+    if (!product.title) throw new Error('Could not extract product title from Amazon page');
+    return { ...product, url: targetUrl, asin };
+}
 app.post('/api/scrape-amazon', async (req, res) => {
     try {
         const { url } = req.body || {};
@@ -1725,55 +1760,35 @@ app.post('/api/scrape-amazon', async (req, res) => {
             return res.status(400).json({ error: 'Missing or invalid "url" in request body' });
         }
 
-        // Validate it's an Amazon.in URL
-        const parsed = new URL(url.startsWith('http') ? url : `https://${url}`);
-        if (!/amazon\.in$/i.test(parsed.hostname)) {
+        let parsed;
+        try {
+            parsed = new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`);
+        } catch {
+            return res.status(400).json({ error: 'Invalid Amazon product URL' });
+        }
+        if (!/^(?:www\.)?amazon\.in$/i.test(parsed.hostname)) {
             return res.status(400).json({ error: 'Only Amazon.in URLs are supported' });
         }
 
-        if (!SCRAPEDO_API_KEY) {
-            return res.status(503).json({ error: 'Scrape.do API key not configured on server' });
-        }
-
-        // Build Scrape.do request URL
-        const targetUrl = encodeURIComponent(parsed.href);
-        const scrapeUrl = `https://api.scrape.do/?token=${SCRAPEDO_API_KEY}&url=${targetUrl}&render=true&super=true`;
-
         console.log(`Scraping Amazon product via Scrape.do: ${parsed.href}`);
-
-        const response = await fetch(scrapeUrl, {
-            method: 'GET',
-            headers: { 'Accept': 'text/html' },
-            signal: AbortSignal.timeout(30000)
-        });
-
-        if (!response.ok) {
-            const errText = await response.text().catch(() => '');
-            console.error('Scrape.do error:', response.status, errText);
-            return res.status(502).json({ error: `Scrape.do request failed: ${response.status}` });
-        }
-
-        const html = await response.text();
-
-        // Extract product title and first image from Amazon HTML
-        const { title, image } = extractAmazonProduct(html);
-
-        if (!title) {
-            return res.status(422).json({ error: 'Could not extract product title from page' });
-        }
-
-        return res.json({ title, image, url: parsed.href });
+        return res.json(await scrapeAmazonProduct(parsed.href));
 
     } catch (err) {
         console.error('/api/scrape-amazon error:', err);
-        return res.status(500).json({ error: err.message || 'Internal server error' });
+        const status = /API key not configured/.test(err.message) ? 503
+            : /Amazon\.in|valid product ASIN/.test(err.message) ? 400
+            : 502;
+        return res.status(status).json({ error: err.message || 'Scrape failed' });
     }
 });
 
 // Helper to extract product title and primary image from Amazon HTML
 function extractAmazonProduct(html) {
+    const metaTags = [...html.matchAll(/<meta\s[^>]*>/gi)].map(match => match[0]);
+    const getAttr = (tag, name) => tag?.match(new RegExp(`\\b${name}\\s*=\\s*["']([^"']*)["']`, 'i'))?.[1];
+
     // Strategy 1: #productTitle span
-    let title = html.match(/<span\b[^>]*\bid=["']productTitle["'][^>]*>([^<]+)<\/span>/i)?.[1];
+    let title = html.match(/<span\b[^>]*\bid=["']productTitle["'][^>]*>([\s\S]*?)<\/span>/i)?.[1]?.replace(/<[^>]+>/g, ' ');
 
     // Strategy 2: h1 with product title
     if (!title) {
@@ -1782,14 +1797,12 @@ function extractAmazonProduct(html) {
 
     // Strategy 3: og:title meta
     if (!title) {
-        const ogMatch = html.match(/<meta\b[^>]*\bproperty=["']og:title["'][^>]*\bcontent=["']([^"']+)["']/i);
-        title = ogMatch?.[1];
+        title = getAttr(metaTags.find(tag => getAttr(tag, 'property') === 'og:title'), 'content');
     }
 
     // Strategy 4: twitter:title meta
     if (!title) {
-        const twMatch = html.match(/<meta\b[^>]*\bname=["']twitter:title["'][^>]*\bcontent=["']([^"']+)["']/i);
-        title = twMatch?.[1];
+        title = getAttr(metaTags.find(tag => getAttr(tag, 'name') === 'twitter:title'), 'content');
     }
 
     // Clean up title
@@ -1800,6 +1813,8 @@ function extractAmazonProduct(html) {
             .replace(/&#39;|&apos;/g, "'")
             .replace(/&lt;/g, '<')
             .replace(/&gt;/g, '>')
+            .replace(/&#x([\da-f]{1,6});/gi, (_, code) => String.fromCodePoint(parseInt(code, 16)))
+            .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
             .replace(/\s+/g, ' ')
             .trim()
             .slice(0, 500);
@@ -1832,7 +1847,7 @@ function extractAmazonProduct(html) {
 
     // Strategy 4: og:image
     if (!image) {
-        image = html.match(/<meta\b[^>]*\bproperty=["']og:image["'][^>]*\bcontent=["']([^"']+)["']/i)?.[1];
+        image = getAttr(metaTags.find(tag => getAttr(tag, 'property') === 'og:image'), 'content');
     }
 
     // Normalize Amazon image URL
@@ -1871,7 +1886,26 @@ app.post('/api/classify', async (req, res) => {
             const page = pageFor(rawInput);
             if (page) {
                 const preferredAsin = extractAsin(rawInput);
-                listing = await resolveListing(page, async (image, title) => {
+                let amazonUrl = null;
+                try {
+                    const inputUrl = new URL(/^https?:\/\//i.test(rawInput) ? rawInput : `https://${rawInput}`);
+                    if (/^(?:www\.)?amazon\.in$/i.test(inputUrl.hostname)) amazonUrl = inputUrl.href;
+                } catch { /* pageFor will return the normal listing error below */ }
+
+                // Use Scrape.do in the classification request too. The browser
+                // pre-scrape is best-effort, so a failed client request must not
+                // send an Amazon URL into the BuyHatke-only resolver.
+                if (amazonUrl && SCRAPEDO_API_KEY) {
+                    try {
+                        listing = await scrapeAmazonProduct(amazonUrl);
+                        listing.details = '';
+                        console.log(`Listing resolved via Scrape.do: "${listing.title.slice(0, 80)}"`);
+                    } catch (scrapeErr) {
+                        console.warn('Scrape.do classification fallback failed:', scrapeErr.message || scrapeErr);
+                    }
+                }
+
+                if (!listing) listing = await resolveListing(page, async (image, title) => {
                     if (!useOpenRouter) return '';
                     try {
                         const visionModel = process.env.OPENROUTER_VISION_MODEL || 'google/gemini-2.5-flash';
