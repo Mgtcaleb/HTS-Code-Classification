@@ -10,6 +10,7 @@ Disallow: /generate-favicons.html
 
 # Sitemap location
 Sitemap: https://buddydrop.space/sitemap.xml
+Sitemap: https://buddydrop.space/sitemaps/ae/sitemap-index.xml.gz
 
 # Crawl-delay for polite bots (optional)
 Crawl-delay: 10

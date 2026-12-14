@@ -3,6 +3,7 @@ const OpenAI = require('openai');
 const express = require('express');
 const bcrypt = require('bcrypt');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const { pageFor, resolveListing, listingHelp, extractAsin } = require('./product-input');
 const { createClient } = require('@supabase/supabase-js');
 
@@ -127,6 +128,19 @@ app.get('/admin/dashboard', (req, res) => {
     }
     if (session.mustChangePassword) return res.redirect(302, '/admin');
     return res.sendFile(`${__dirname}/views/admin-dashboard.html`);
+});
+
+// Compressed sitemap index for crawlers that discover the regional sitemap
+// path from robots.txt. It delegates to the canonical sitemap.xml.
+app.get('/sitemaps/ae/sitemap-index.xml.gz', (req, res) => {
+    const xml = '<?xml version="1.0" encoding="UTF-8"?>'
+        + '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        + '<sitemap><loc>https://buddydrop.space/sitemap.xml</loc></sitemap>'
+        + '</sitemapindex>';
+    zlib.gzip(Buffer.from(xml), (error, compressed) => {
+        if (error) return res.status(500).type('text/plain').send('Could not generate sitemap index');
+        res.status(200).type('application/gzip').send(compressed);
+    });
 });
 
 // Initialize OpenAI SDK using OpenRouter's base URL
