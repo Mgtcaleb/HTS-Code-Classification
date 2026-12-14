@@ -1,6 +1,8 @@
 require('dotenv').config();
 const OpenAI = require('openai');
 const express = require('express');
+const bcrypt = require('bcrypt');
+const crypto = require('crypto');
 const { pageFor, resolveListing, listingHelp, extractAsin } = require('./product-input');
 const { createClient } = require('@supabase/supabase-js');
 
@@ -14,9 +16,33 @@ if (supabaseUrl && supabaseKey) {
 } else {
     console.warn('Supabase credentials missing. Teaching feature disabled.');
 }
+const supabaseServiceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').replace(/[\'"]/g, '').trim();
+const adminSupabase = supabaseUrl && supabaseServiceRoleKey
+    ? createClient(supabaseUrl, supabaseServiceRoleKey)
+    : supabase;
 
 const app = express();
 app.use(express.json());
+
+const adminSessions = new Map();
+const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
+function getAdminSessionId(req) {
+    const cookieHeader = req.headers.cookie || '';
+    const sidCookie = cookieHeader.split(';').map(part => part.trim()).find(part => part.startsWith('hts_sid='));
+    return sidCookie ? decodeURIComponent(sidCookie.slice('hts_sid='.length)) : null;
+}
+
+function requireAdmin(req, res, next) {
+    const sid = getAdminSessionId(req);
+    const session = sid && adminSessions.get(sid);
+    if (!session || session.expiresAt <= Date.now()) {
+        if (sid) adminSessions.delete(sid);
+        return res.status(401).json({ success: false, error: 'Admin sign-in required' });
+    }
+    req.adminSession = session;
+    next();
+}
 
 // Disable HTTP caching so updates are immediately visible to users without stale cache
 app.use((req, res, next) => {
@@ -1719,6 +1745,108 @@ app.get('/api/ping', (req, res) => {
         usitc: ENABLE_USITC ? serviceHealth.usitc : 'disabled',
         icegate: serviceHealth.icegate,
     });
+});
+
+// Admin authentication and analytics API. Keep all responses JSON so browser
+// clients never try to parse the Express HTML 404 page as a login response.
+app.post('/api/login', async (req, res) => {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = req.body?.password;
+    if (!email || typeof password !== 'string' || !password) {
+        return res.status(400).json({ success: false, error: 'Email and password are required' });
+    }
+    if (!adminSupabase) {
+        return res.status(503).json({ success: false, error: 'Admin authentication is not configured' });
+    }
+
+    try {
+        const { data: user, error } = await adminSupabase
+            .from('admin_users')
+            .select('id, email, password_hash, is_active')
+            .eq('email', email)
+            .maybeSingle();
+
+        if (error) {
+            console.error('Admin user lookup failed:', error.message);
+            return res.status(503).json({ success: false, error: 'Admin authentication is temporarily unavailable' });
+        }
+        if (!user || user.is_active === false) {
+            return res.status(401).json({ success: false, error: 'Invalid credentials' });
+        }
+
+        const passwordMatches = typeof user.password_hash === 'string'
+            && user.password_hash.length > 0
+            && await bcrypt.compare(password, user.password_hash);
+        if (!passwordMatches) {
+            return res.status(401).json({ success: false, error: 'Invalid credentials' });
+        }
+
+        const sid = crypto.randomBytes(32).toString('hex');
+        const expiresAt = Date.now() + ADMIN_SESSION_TTL_MS;
+        adminSessions.set(sid, { adminId: user.id, email: user.email, expiresAt });
+        res.cookie('hts_sid', sid, {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === 'production',
+            sameSite: 'lax',
+            path: '/',
+            maxAge: ADMIN_SESSION_TTL_MS
+        });
+
+        // last_login_at is optional; don't fail authentication if the column is absent.
+        await adminSupabase.from('admin_users').update({ last_login_at: new Date().toISOString() }).eq('id', user.id);
+        return res.json({ success: true });
+    } catch (error) {
+        console.error('Admin login failed:', error.message);
+        return res.status(500).json({ success: false, error: 'Admin login failed' });
+    }
+});
+
+app.delete('/api/login', (req, res) => {
+    const sid = getAdminSessionId(req);
+    if (sid) adminSessions.delete(sid);
+    res.clearCookie('hts_sid', { httpOnly: true, sameSite: 'lax', path: '/' });
+    return res.json({ success: true });
+});
+
+app.get('/api/admin/summary', requireAdmin, async (req, res) => {
+    if (!adminSupabase) return res.status(503).json({ success: false, error: 'Analytics storage is not configured' });
+    const countRows = async table => {
+        const { count, error } = await adminSupabase.from(table).select('*', { count: 'exact', head: true });
+        if (error) {
+            console.warn(`Admin summary count failed for ${table}:`, error.message);
+            return 0;
+        }
+        return count || 0;
+    };
+    try {
+        const [totalVisits, totalEvents, totalFeedback, totalLogins] = await Promise.all([
+            countRows('visits'), countRows('events'), countRows('feedback'), countRows('logins')
+        ]);
+        return res.json({ success: true, totalVisits, totalEvents, totalFeedback, totalLogins });
+    } catch (error) {
+        console.error('Admin summary failed:', error.message);
+        return res.status(500).json({ success: false, error: 'Could not load admin summary' });
+    }
+});
+
+app.get('/api/admin/analytics', requireAdmin, async (req, res) => {
+    const allowedTables = new Set(['visits', 'events', 'feedback', 'logins']);
+    const table = String(req.query.table || '');
+    const requestedLimit = Number.parseInt(req.query.limit, 10) || 100;
+    const limit = Math.max(1, Math.min(requestedLimit, 200));
+    if (!allowedTables.has(table)) return res.status(400).json({ success: false, error: 'Unsupported analytics table' });
+    if (!adminSupabase) return res.status(503).json({ success: false, error: 'Analytics storage is not configured' });
+    try {
+        const { data, error } = await adminSupabase.from(table).select('*').order('created_at', { ascending: false }).limit(limit);
+        if (error) {
+            console.error(`Admin analytics query failed for ${table}:`, error.message);
+            return res.status(503).json({ success: false, error: 'Analytics data is unavailable' });
+        }
+        return res.json({ success: true, data: data || [] });
+    } catch (error) {
+        console.error('Admin analytics failed:', error.message);
+        return res.status(500).json({ success: false, error: 'Could not load analytics' });
+    }
 });
 
 // ── Scrape.do endpoint: fetch Amazon product title & image ──────────

@@ -26,6 +26,15 @@ document.addEventListener('DOMContentLoaded', () => {
         alertBox.classList.remove('hidden');
     }
 
+    async function responseJson(response) {
+        const text = await response.text();
+        try {
+            return JSON.parse(text);
+        } catch {
+            throw new Error(`Server returned a non-JSON response (HTTP ${response.status}). The admin API may still be deploying.`);
+        }
+    }
+
     function escapeHtml(str) {
         const div = document.createElement('div');
         div.textContent = str;
@@ -60,7 +69,7 @@ document.addEventListener('DOMContentLoaded', () => {
     async function loadSummary() {
         try {
             const res = await fetch('/api/admin/summary');
-            const data = await res.json();
+            const data = await responseJson(res);
             if (!data.success) return;
             document.getElementById('stat-visits').textContent = data.totalVisits;
             document.getElementById('stat-events').textContent = data.totalEvents;
@@ -87,7 +96,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ email, password })
             });
-            const data = await res.json();
+            const data = await responseJson(res);
             if (!res.ok) throw new Error(data.error || 'Login failed');
             checkSession();
         } catch (err) {
@@ -104,7 +113,7 @@ document.addEventListener('DOMContentLoaded', () => {
     window.loadTable = async (table) => {
         try {
             const res = await fetch(`/api/admin/analytics?table=${table}&limit=200`);
-            const data = await res.json();
+            const data = await responseJson(res);
             const tbody = document.querySelector(`#tbl-${table} tbody`);
             tbody.innerHTML = '';
             if (!data.success || !data.data || data.data.length === 0) {
