@@ -9,10 +9,14 @@ CREATE TABLE IF NOT EXISTS admin_users (
     email VARCHAR(255) UNIQUE NOT NULL,
     password_hash VARCHAR(255) NOT NULL,
     is_active BOOLEAN DEFAULT true,
+    must_change_password BOOLEAN NOT NULL DEFAULT false,
     last_login_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+ALTER TABLE admin_users
+    ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT false;
 
 CREATE INDEX IF NOT EXISTS idx_admin_users_email ON admin_users(email);
 
@@ -101,14 +105,8 @@ CREATE POLICY "Deny client reads on feedback" ON feedback FOR SELECT USING (fals
 CREATE POLICY "Server can insert logins" ON logins FOR INSERT WITH CHECK (true);
 CREATE POLICY "Deny client reads on logins" ON logins FOR SELECT USING (false);
 
--- 3. Default Admin User (Production)
--- Email: caleb@buddydrop.space
--- Password: Magenta@2017 (hashed with bcrypt cost 12)
--- Generate new hash: node -e "console.log(require('bcrypt').hashSync('your_password', 12))"
-
-INSERT INTO admin_users (email, password_hash, is_active) VALUES
-    ('caleb@buddydrop.space', '$2b$12$nYJ7PpSSF6TchLOZKFAwQuU3Zssf4JEDKryDAaaZIlfndDWOtLGZm', true)
-ON CONFLICT (email) DO NOTHING;
+-- 3. Do not seed production accounts or passwords in this migration.
+-- Use scripts/reset-admin-password.js to set a one-time temporary password.
 
 -- 4. SSL/TLS - Supabase enforces TLS 1.2+ automatically on all connections.
 --    Ensure your SUPABASE_URL uses https://

@@ -74,6 +74,28 @@
             <a class="login-back" href="/">&larr; Back to classifier</a>
         </section>
 
+        <section class="login-card hidden" id="password-change-card" aria-labelledby="password-change-title">
+            <p class="eyebrow eyebrow-light"><span class="eyebrow-dot"></span>First sign-in</p>
+            <h1 id="password-change-title">Choose a new password</h1>
+            <p class="login-sub">Set a private password to finish signing in. It will be stored securely as a one-way hash.</p>
+            <div id="password-change-alert" class="login-alert hidden" role="alert"></div>
+            <form id="password-change-form" novalidate>
+                <div class="form-control-group">
+                    <label for="new-admin-password" class="form-label">New password</label>
+                    <input id="new-admin-password" name="newPassword" type="password" autocomplete="new-password" class="login-input" minlength="12" required aria-describedby="password-change-help">
+                    <small id="password-change-help" class="form-help">Use at least 12 characters.</small>
+                </div>
+                <div class="form-control-group">
+                    <label for="confirm-admin-password" class="form-label">Confirm new password</label>
+                    <input id="confirm-admin-password" name="confirmPassword" type="password" autocomplete="new-password" class="login-input" minlength="12" required>
+                </div>
+                <button type="submit" id="password-change-submit" class="action-btn action-btn-dark login-submit">
+                    <span class="btn-label">Save new password</span>
+                </button>
+            </form>
+            <button type="button" class="login-back" id="password-change-signout">Sign out</button>
+        </section>
+
         <div class="admin-wrap hidden" id="dashboard">
             <div class="admin-head">
                 <div>

@@ -1,7 +1,11 @@
 document.addEventListener('DOMContentLoaded', () => {
     const loginCard = document.getElementById('login-card');
+    const passwordChangeCard = document.getElementById('password-change-card');
     const dashboard = document.getElementById('dashboard');
     const signoutBtn = document.getElementById('signout-btn');
+    const passwordChangeSignout = document.getElementById('password-change-signout');
+    const passwordChangeForm = document.getElementById('password-change-form');
+    const passwordChangeAlert = document.getElementById('password-change-alert');
 
     // ── Login form ──
     const form = document.getElementById('login-form');
@@ -46,8 +50,12 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             const res = await fetch('/api/admin/summary');
             if (res.ok) {
-                showDashboard();
-                loadSummary();
+                const data = await responseJson(res);
+                if (data.mustChangePassword) showPasswordChange();
+                else {
+                    showDashboard();
+                    loadSummary();
+                }
             } else {
                 showLogin();
             }
@@ -58,11 +66,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function showLogin() {
         loginCard.classList.remove('hidden');
+        passwordChangeCard.classList.add('hidden');
         dashboard.classList.add('hidden');
     }
     function showDashboard() {
         loginCard.classList.add('hidden');
+        passwordChangeCard.classList.add('hidden');
         dashboard.classList.remove('hidden');
+    }
+    function showPasswordChange() {
+        loginCard.classList.add('hidden');
+        dashboard.classList.add('hidden');
+        passwordChangeCard.classList.remove('hidden');
     }
 
     // ── Summary stats ──
@@ -98,13 +113,49 @@ document.addEventListener('DOMContentLoaded', () => {
             });
             const data = await responseJson(res);
             if (!res.ok) throw new Error(data.error || 'Login failed');
-            checkSession();
+            await checkSession();
         } catch (err) {
             showAlert('Error: ' + err.message);
         } finally {
             submitBtn.disabled = false;
             btnLabel.classList.remove('hidden');
             spinner.classList.add('hidden');
+        }
+    });
+
+    passwordChangeForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        passwordChangeAlert.classList.add('hidden');
+        const newPassword = document.getElementById('new-admin-password').value;
+        const confirmPassword = document.getElementById('confirm-admin-password').value;
+        if (newPassword.length < 12) {
+            passwordChangeAlert.textContent = 'Choose a password with at least 12 characters.';
+            passwordChangeAlert.classList.remove('hidden');
+            return;
+        }
+        if (newPassword !== confirmPassword) {
+            passwordChangeAlert.textContent = 'The passwords do not match.';
+            passwordChangeAlert.classList.remove('hidden');
+            return;
+        }
+
+        const submit = document.getElementById('password-change-submit');
+        submit.disabled = true;
+        try {
+            const res = await fetch('/api/admin/change-password', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ newPassword })
+            });
+            const data = await responseJson(res);
+            if (!res.ok) throw new Error(data.error || 'Could not save the new password');
+            passwordChangeForm.reset();
+            await checkSession();
+        } catch (error) {
+            passwordChangeAlert.textContent = error.message;
+            passwordChangeAlert.classList.remove('hidden');
+        } finally {
+            submit.disabled = false;
         }
     });
 
@@ -181,5 +232,8 @@ document.addEventListener('DOMContentLoaded', () => {
             document.cookie = 'hts_sid=; Path=/; Max-Age=0';
             location.reload();
         });
+    });
+    passwordChangeSignout.addEventListener('click', () => {
+        fetch('/api/login', { method: 'DELETE' }).then(() => location.reload());
     });
 });

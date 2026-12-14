@@ -19,7 +19,10 @@ if (supabaseUrl && supabaseKey) {
 const supabaseServiceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').replace(/[\'"]/g, '').trim();
 const adminSupabase = supabaseUrl && supabaseServiceRoleKey
     ? createClient(supabaseUrl, supabaseServiceRoleKey)
-    : supabase;
+    : null;
+if (!adminSupabase) {
+    console.warn('Admin APIs are disabled: configure SUPABASE_SERVICE_ROLE_KEY on the server.');
+}
 
 const app = express();
 app.use(express.json());
@@ -1770,7 +1773,7 @@ app.post('/api/login', async (req, res) => {
     try {
         const { data: user, error } = await adminSupabase
             .from('admin_users')
-            .select('id, email, password_hash, is_active')
+            .select('id, email, password_hash, is_active, must_change_password')
             .eq('email', email)
             .maybeSingle();
 
@@ -1791,10 +1794,11 @@ app.post('/api/login', async (req, res) => {
 
         const sid = crypto.randomBytes(32).toString('hex');
         const expiresAt = Date.now() + ADMIN_SESSION_TTL_MS;
-        adminSessions.set(sid, { adminId: user.id, email: user.email, expiresAt });
+        const mustChangePassword = Boolean(user.must_change_password);
+        adminSessions.set(sid, { adminId: user.id, email: user.email, expiresAt, mustChangePassword });
         res.cookie('hts_sid', sid, {
             httpOnly: true,
-            secure: process.env.NODE_ENV === 'production',
+            secure: process.env.NODE_ENV === 'production' || req.get('x-forwarded-proto') === 'https',
             sameSite: 'lax',
             path: '/',
             maxAge: ADMIN_SESSION_TTL_MS
@@ -1802,7 +1806,7 @@ app.post('/api/login', async (req, res) => {
 
         // last_login_at is optional; don't fail authentication if the column is absent.
         await adminSupabase.from('admin_users').update({ last_login_at: new Date().toISOString() }).eq('id', user.id);
-        return res.json({ success: true });
+        return res.json({ success: true, mustChangePassword });
     } catch (error) {
         console.error('Admin login failed:', error.message);
         return res.status(500).json({ success: false, error: 'Admin login failed' });
@@ -1814,6 +1818,35 @@ app.delete('/api/login', (req, res) => {
     if (sid) adminSessions.delete(sid);
     res.clearCookie('hts_sid', { httpOnly: true, sameSite: 'lax', path: '/' });
     return res.json({ success: true });
+});
+
+app.post('/api/admin/change-password', requireAdmin, async (req, res) => {
+    if (!req.adminSession.mustChangePassword) {
+        return res.status(403).json({ success: false, error: 'Password change is not required for this session' });
+    }
+    const newPassword = req.body?.newPassword;
+    if (typeof newPassword !== 'string' || newPassword.length < 12) {
+        return res.status(400).json({ success: false, error: 'Choose a password with at least 12 characters' });
+    }
+    if (!adminSupabase) {
+        return res.status(503).json({ success: false, error: 'Password storage is not configured' });
+    }
+    try {
+        const passwordHash = await bcrypt.hash(newPassword, 12);
+        const { error } = await adminSupabase
+            .from('admin_users')
+            .update({ password_hash: passwordHash, must_change_password: false, last_login_at: new Date().toISOString() })
+            .eq('id', req.adminSession.adminId);
+        if (error) {
+            console.error('Admin password update failed:', error.message);
+            return res.status(503).json({ success: false, error: 'Could not save the new password' });
+        }
+        req.adminSession.mustChangePassword = false;
+        return res.json({ success: true });
+    } catch (error) {
+        console.error('Admin password change failed:', error.message);
+        return res.status(500).json({ success: false, error: 'Could not change password' });
+    }
 });
 
 app.get('/api/admin/summary', requireAdmin, async (req, res) => {
@@ -1830,7 +1863,14 @@ app.get('/api/admin/summary', requireAdmin, async (req, res) => {
         const [totalVisits, totalEvents, totalFeedback, totalLogins] = await Promise.all([
             countRows('visits'), countRows('events'), countRows('feedback'), countRows('logins')
         ]);
-        return res.json({ success: true, totalVisits, totalEvents, totalFeedback, totalLogins });
+        return res.json({
+            success: true,
+            totalVisits,
+            totalEvents,
+            totalFeedback,
+            totalLogins,
+            mustChangePassword: Boolean(req.adminSession.mustChangePassword)
+        });
     } catch (error) {
         console.error('Admin summary failed:', error.message);
         return res.status(500).json({ success: false, error: 'Could not load admin summary' });
