@@ -288,16 +288,27 @@ async function searchIcegateByHeading(heading) {
         const data = await response.json();
         const items = data.rsAllCth || [];
 
-        // Filter and format 8-digit tariff items with valid descriptions
-        const candidates = items
-            .filter(i => i.itc_code && i.itc_code.length === 8 && i.itc_desc)
-            .map(i => ({
-                code: i.itc_code,
-                desc: i.itc_desc,
-                policy: i.itchs_policy || 'Free',
-                duty: i.rta != null ? `${i.rta}%` : 'N/A',
-                uqc: i.uqc || ''
-            }));
+        // ICEGATE returns parent headings (4/6 digits) alongside 8-digit
+        // tariff items. Keep those parents and build each leaf's full official
+        // article description instead of showing only fragments like "Of cotton".
+        const describedRows = items.filter(i => i.itc_code && i.itc_desc).map(i => ({
+            code: String(i.itc_code).replace(/\./g, '').trim(),
+            desc: String(i.itc_desc).replace(/\s+/g, ' ').trim()
+        }));
+        const candidates = describedRows
+            .filter(i => /^\d{8}$/.test(i.code) && i.desc)
+            .map(i => {
+                const source = items.find(row => String(row.itc_code).replace(/\./g, '').trim() === i.code) || {};
+                return {
+                    code: i.code,
+                    desc: i.desc,
+                    description: i.desc,
+                    articleDescription: composeArticleDescription(describedRows, i.code, i.desc),
+                    policy: source.itchs_policy || 'Free',
+                    duty: source.rta != null ? `${source.rta}%` : 'N/A',
+                    uqc: source.uqc || ''
+                };
+            });
 
         icegateHeadingCache.set(h4, candidates);
         return candidates;
@@ -305,6 +316,25 @@ async function searchIcegateByHeading(heading) {
         console.error(`ICEGate heading search error for ${h4}:`, e.message);
         return [];
     }
+}
+
+function composeArticleDescription(rows, code, leafDescription) {
+    const normalizedCode = String(code || '').replace(/\D/g, '');
+    const ancestors = (Array.isArray(rows) ? rows : [])
+        .map(row => ({
+            code: String(row.code || row.itc_code || '').replace(/\D/g, ''),
+            description: String(row.desc || row.itc_desc || row.description || '').replace(/\s+/g, ' ').trim()
+        }))
+        .filter(row => row.description && row.code.length >= 4 && row.code.length < normalizedCode.length
+            && normalizedCode.startsWith(row.code))
+        .sort((a, b) => a.code.length - b.code.length);
+    const parts = [...ancestors.map(row => row.description), String(leafDescription || '').replace(/\s+/g, ' ').trim()]
+        .filter(Boolean);
+    return parts.join(': ');
+}
+
+function candidateArticleDescription(candidate) {
+    return candidate?.articleDescription || candidate?.description || candidate?.desc || '';
 }
 
 function isDecisionModel(model) {
@@ -338,7 +368,7 @@ async function selectWithDecisionsApi(model, productTitle, topCandidates) {
         console.warn('No OpenRouter API key provided. Snapping directly to top candidate.');
         return {
             hsCode: topCandidates[0].code,
-            articleDescription: topCandidates[0].description || topCandidates[0].desc || '',
+            articleDescription: candidateArticleDescription(topCandidates[0]),
             productName: cleanCustomsTitle(productTitle)
         };
     }
@@ -349,7 +379,7 @@ async function selectWithDecisionsApi(model, productTitle, topCandidates) {
         for (const candidate of topCandidates) {
             const key = String(candidate.code).replace(/[^a-zA-Z0-9_]/g, '');
             if (key) {
-                criteria[key] = (candidate.description || candidate.desc || 'Candidate code ' + key).substring(0, 300);
+                criteria[key] = (candidateArticleDescription(candidate) || 'Candidate code ' + key).substring(0, 600);
             }
         }
 
@@ -378,7 +408,7 @@ async function selectWithDecisionsApi(model, productTitle, topCandidates) {
             console.warn(`Decisions API returned status ${response.status}, snapping to top candidate`);
             return {
                 hsCode: topCandidates[0].code,
-                articleDescription: topCandidates[0].description || topCandidates[0].desc || '',
+                articleDescription: candidateArticleDescription(topCandidates[0]),
                 productName: cleanCustomsTitle(productTitle)
             };
         }
@@ -396,14 +426,14 @@ async function selectWithDecisionsApi(model, productTitle, topCandidates) {
 
         return {
             hsCode: matched ? matched.code : (chosenCode || ''),
-            articleDescription: matched ? (matched.description || matched.desc) : '',
+            articleDescription: matched ? candidateArticleDescription(matched) : '',
             productName: cleanCustomsTitle(productTitle)
         };
     } catch (e) {
         console.warn('selectWithDecisionsApi error:', e.message);
         return {
             hsCode: topCandidates[0].code,
-            articleDescription: topCandidates[0].description || topCandidates[0].desc || '',
+            articleDescription: candidateArticleDescription(topCandidates[0]),
             productName: cleanCustomsTitle(productTitle)
         };
     }
@@ -1229,11 +1259,7 @@ function sanitizeAndValidateClassification(productTitle, selectedHsCode, selecte
 }
 
 function fullIndianArticleDescription(hsCode, articleDescription) {
-    const code = String(hsCode || '').replace(/\./g, '').trim();
-    if (code === '33049990' && /^other$/i.test(String(articleDescription || '').trim())) {
-        return 'BEAUTY OR MAKE-UP PREPARATIONS AND PREPARATIONS FOR THE CARE OF THE SKIN (OTHER THAN MEDICAMENTS), INCLUDING SUNSCREEN OR SUNTAN PREPARATIONS; MANICURE OR PEDICURE PREPARATIONS: OTHER: OTHER: OTHER';
-    }
-    return articleDescription;
+    return String(articleDescription || '').replace(/\s+/g, ' ').replace(/\s*:\s*/g, ': ').trim();
 }
 
 /**
@@ -1318,7 +1344,7 @@ async function aiDirectCodeRescue(title) {
         console.log(`aiDirectCodeRescue accepted: ${title} -> ${exact.code} (${exact.desc || exact.description})`);
         return {
             hsCode: String(exact.code).replace(/[^0-9]/g, ''),
-            articleDescription: exact.desc || exact.description || (typeof parsed.articleDescription === 'string' ? parsed.articleDescription : ''),
+            articleDescription: candidateArticleDescription(exact) || (typeof parsed.articleDescription === 'string' ? parsed.articleDescription : ''),
             productName: typeof parsed.productName === 'string' && parsed.productName.trim()
                 ? parsed.productName.trim()
                 : cleanCustomsTitle(title)
@@ -1378,10 +1404,12 @@ async function icegateKeywordRescue(title) {
 
     if (scored.size === 0) return null;
     const best = [...scored.values()].sort((a, b) => b.score - a.score)[0];
+    const officialLine = (await searchIcegateByHeading(best.code.substring(0, 4)))
+        .find(item => String(item.code).replace(/\D/g, '') === best.code);
     console.log(`icegateKeywordRescue accepted: ${title} -> ${best.code} (${best.desc}) score=${best.score}`);
     return {
         hsCode: best.code,
-        articleDescription: best.desc,
+        articleDescription: officialLine ? candidateArticleDescription(officialLine) : best.desc,
         productName: cleanCustomsTitle(title),
         gstRate: best.duty || ''
     };
@@ -2342,7 +2370,7 @@ app.post('/api/classify', async (req, res) => {
             // Search ICEGate for the overridden code just to get the official description
             const overrideCandidates = await searchIcegateByHeading(hsCode.substring(0, 4));
             const match = overrideCandidates.find(c => c.code === hsCode || String(c.code).replace(/\./g, '') === hsCode);
-            articleDescription = match ? match.desc : "Manual Override - Official Description Not Found";
+            articleDescription = match ? candidateArticleDescription(match) : "Manual Override - Official Description Not Found";
             
         } else if (/^(?:(non[- ]electronic|electronic)\s+plastic\s+toys?|plastic\s+(non[- ]electronic|electronic)\s+toys?)[.!]?$/i.test(productTitle.trim())) {
             const nonElectronic = /non[- ]electronic/i.test(productTitle);
@@ -2470,10 +2498,14 @@ app.post('/api/classify', async (req, res) => {
                 uniqueCandidatesMap.set(normCode, {
                     code: normCode,
                     description: c.desc || c.description || '',
+                    articleDescription: candidateArticleDescription(c),
                     _curated: Boolean(c._curated)
                 });
-            } else if (c._curated) {
-                existing._curated = true;
+            } else {
+                if (c._curated) existing._curated = true;
+                if (!existing.articleDescription && candidateArticleDescription(c)) {
+                    existing.articleDescription = candidateArticleDescription(c);
+                }
             }
         }
 
@@ -2522,14 +2554,16 @@ app.post('/api/classify', async (req, res) => {
         scoredCandidates.sort((a, b) => b.score - a.score);
         let topCandidates = scoredCandidates.slice(0, 25).map(c => ({
             code: c.code,
-            description: c.description
+            description: c.description,
+            articleDescription: candidateArticleDescription(c)
         }));
 
         // Last-resort curated fallbacks so customers always get a useful path forward
         if (!topCandidates.length && curatedFallback.length > 0) {
             topCandidates = curatedFallback.map(c => ({
                 code: String(c.code).replace(/\./g, ''),
-                description: c.desc || c.description || ''
+                description: c.desc || c.description || '',
+                articleDescription: candidateArticleDescription(c)
             }));
         }
         if (!topCandidates.length) {
@@ -2556,7 +2590,7 @@ app.post('/api/classify', async (req, res) => {
         console.log(`Found ${allCandidates.length} raw candidates. Sending top ${topCandidates.length} unique candidates to model.`);
 
         // Build a numbered list so the LLM can reference easily
-        const candidateListText = topCandidates.map((c, i) => `${i+1}. Code: ${c.code} | Description: ${c.description}`).join('\n');
+        const candidateListText = topCandidates.map((c, i) => `${i+1}. Code: ${c.code} | Description: ${candidateArticleDescription(c)}`).join('\n');
 
         // ── Step 3: Select best match using Hugging Face Brain, Decisions API, or Chat ──
         if (hfClient) {
@@ -2585,14 +2619,14 @@ app.post('/api/classify', async (req, res) => {
                     const matched = topCandidates.find(c => c.code === chosenCode);
                     if (matched) {
                         hsCode = matched.code;
-                        articleDescription = matched.description;
+                        articleDescription = candidateArticleDescription(matched);
                     } else if (topCandidates.length > 0) {
                         hsCode = topCandidates[0].code;
-                        articleDescription = topCandidates[0].description;
+                        articleDescription = candidateArticleDescription(topCandidates[0]);
                     }
                 } else if (topCandidates.length > 0) {
                     hsCode = topCandidates[0].code;
-                    articleDescription = topCandidates[0].description;
+                    articleDescription = candidateArticleDescription(topCandidates[0]);
                 }
             } catch (hfErr) {
                 console.warn(`Hugging Face Brain selection error (${hfErr.message}), falling back to OpenRouter...`);
@@ -2633,14 +2667,14 @@ app.post('/api/classify', async (req, res) => {
                             const matched = topCandidates.find(c => c.code === llmCode);
                             if (matched) {
                                 hsCode = matched.code;
-                                articleDescription = matched.description || matched.desc;
+                                articleDescription = candidateArticleDescription(matched);
                             } else if (topCandidates.length > 0) {
                                 hsCode = topCandidates[0].code;
-                                articleDescription = topCandidates[0].description || topCandidates[0].desc;
+                                articleDescription = candidateArticleDescription(topCandidates[0]);
                             }
                         } else if (topCandidates.length > 0) {
                             hsCode = topCandidates[0].code;
-                            articleDescription = topCandidates[0].description || topCandidates[0].desc;
+                            articleDescription = candidateArticleDescription(topCandidates[0]);
                         }
                     } catch (llmErr) {
                         if (llmErr.message && (llmErr.message.includes('decisions model') || llmErr.message.includes('/api/alpha/decisions'))) {
@@ -2651,14 +2685,14 @@ app.post('/api/classify', async (req, res) => {
                             productName = decisionResult.productName;
                         } else if (topCandidates.length > 0) {
                             hsCode = topCandidates[0].code;
-                            articleDescription = topCandidates[0].description || topCandidates[0].desc;
+                            articleDescription = candidateArticleDescription(topCandidates[0]);
                         }
                     }
                 }
             } else if (topCandidates.length > 0) {
                 console.log(`OpenRouter key not configured. Using top ranked ICEGATE candidate: ${topCandidates[0].code}`);
                 hsCode = topCandidates[0].code;
-                articleDescription = topCandidates[0].description || topCandidates[0].desc;
+                articleDescription = candidateArticleDescription(topCandidates[0]);
                 productName = cleanCustomsTitle(productTitle);
             }
         }
@@ -2666,7 +2700,7 @@ app.post('/api/classify', async (req, res) => {
         // Ultimate safe fallback
         if (!hsCode && topCandidates.length > 0) {
             hsCode = topCandidates[0].code;
-            articleDescription = topCandidates[0].description || topCandidates[0].desc;
+            articleDescription = candidateArticleDescription(topCandidates[0]);
             productName = cleanCustomsTitle(productTitle);
         }
         } // End of else block (if no override)
@@ -2682,6 +2716,17 @@ app.post('/api/classify', async (req, res) => {
         articleDescription = validated.articleDescription;
         productName = validated.productName;
         articleDescription = fullIndianArticleDescription(hsCode, articleDescription);
+
+        // Resolve the exact selected tariff item's full heading hierarchy from
+        // ICEGATE. This covers AI, taxonomy, override, and fallback code paths
+        // uniformly, since many official leaf rows are abbreviated (e.g. "Of cotton").
+        const officialDescriptionRows = await searchIcegateByHeading(hsCode.substring(0, 4));
+        const officialDescriptionMatch = officialDescriptionRows.find(item =>
+            String(item.code).replace(/\D/g, '') === String(hsCode).replace(/\D/g, '')
+        );
+        if (officialDescriptionMatch?.articleDescription) {
+            articleDescription = candidateArticleDescription(officialDescriptionMatch);
+        }
 
         // ── Step 4: Fetch rate using the VALIDATED code ──
         let indiaData = null;
