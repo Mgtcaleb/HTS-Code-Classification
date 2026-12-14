@@ -1908,25 +1908,46 @@ async function scrapeAmazonProduct(url) {
     const asin = extractAsin(parsed.href);
     if (!asin) throw new Error('Amazon URL does not contain a valid product ASIN');
 
-    // Remove referral/search parameters; the ASIN identifies the product.
     const targetUrl = `https://${parsed.hostname}/dp/${asin}`;
-    const scrapeUrl = new URL('https://api.scrape.do/');
-    scrapeUrl.searchParams.set('token', SCRAPEDO_API_KEY);
-    scrapeUrl.searchParams.set('url', targetUrl);
-    scrapeUrl.searchParams.set('render', 'true');
-    scrapeUrl.searchParams.set('super', 'true');
-    const response = await fetch(scrapeUrl, {
-        headers: { 'Accept': 'text/html' },
-        signal: AbortSignal.timeout(30000)
-    });
-    if (!response.ok) {
-        const errText = await response.text().catch(() => '');
-        console.error('Scrape.do error:', response.status, errText);
-        throw new Error(`Scrape.do request failed: ${response.status}`);
+
+    // Amazon PDP requests default to the normal datacenter tier. Escalate to
+    // residential/mobile only if that first structured request fails.
+    async function requestProduct(superProxy) {
+        const scrapeUrl = new URL('https://api.scrape.do/plugin/amazon/pdp');
+        scrapeUrl.searchParams.set('token', SCRAPEDO_API_KEY);
+        scrapeUrl.searchParams.set('asin', asin);
+        scrapeUrl.searchParams.set('geocode', 'in');
+        if (superProxy) scrapeUrl.searchParams.set('super', 'true');
+
+        const response = await fetch(scrapeUrl, {
+            headers: { 'Accept': 'application/json' },
+            signal: AbortSignal.timeout(30000)
+        });
+        if (!response.ok) {
+            const errText = await response.text().catch(() => '');
+            const error = new Error(`Scrape.do Amazon PDP request failed: ${response.status}`);
+            error.status = response.status;
+            console.warn(error.message, errText.slice(0, 300));
+            throw error;
+        }
+
+        const data = await response.json();
+        if (data.status !== 'success' || typeof data.name !== 'string' || !data.name.trim()) {
+            throw new Error(data.errorMessage || 'Scrape.do returned no Amazon product title');
+        }
+        const image = data.thumbnail || data.images?.find(item => item?.url)?.url || null;
+        return { title: data.name.trim().slice(0, 500), image, url: data.url || targetUrl, asin };
     }
-    const product = extractAmazonProduct(await response.text());
-    if (!product.title) throw new Error('Could not extract product title from Amazon page');
-    return { ...product, url: targetUrl, asin };
+
+    try {
+        return await requestProduct(false);
+    } catch (normalError) {
+        // Invalid input and missing products are not proxy failures; a more
+        // expensive retry cannot repair those responses.
+        if ([400, 404, 410].includes(normalError.status)) throw normalError;
+        console.warn('Normal Amazon scrape failed; retrying with residential/mobile proxy.');
+        return requestProduct(true);
+    }
 }
 
 function titleFromAmazonUrl(url) {

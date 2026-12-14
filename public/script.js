@@ -296,8 +296,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ url }),
                 signal: signal
-                    ? AbortSignal.any([signal, AbortSignal.timeout(35000)])
-                    : AbortSignal.timeout(35000)
+                    ? AbortSignal.any([signal, AbortSignal.timeout(65000)])
+                    : AbortSignal.timeout(65000)
             });
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || `Scrape failed: ${response.status}`);
