@@ -1753,6 +1753,19 @@ async function scrapeAmazonProduct(url) {
     if (!product.title) throw new Error('Could not extract product title from Amazon page');
     return { ...product, url: targetUrl, asin };
 }
+
+function titleFromAmazonUrl(url) {
+    try {
+        const parsed = new URL(url);
+        const match = parsed.pathname.match(/\/([^/]+)\/(?:dp|gp\/product|gp\/aw\/d)\/([a-z0-9]{10})(?:\/|$)/i);
+        if (!match || !/\d/.test(match[2])) return null;
+        const title = decodeURIComponent(match[1]).replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+        return title.length >= 3 ? title.slice(0, 180) : null;
+    } catch {
+        return null;
+    }
+}
+
 app.post('/api/scrape-amazon', async (req, res) => {
     try {
         const { url } = req.body || {};
@@ -1881,8 +1894,8 @@ app.post('/api/classify', async (req, res) => {
             return res.json(resultCache.get(cacheKey));
         }
         let listing = null;
+        const rawInput = productTitle.trim();
         try {
-            const rawInput = productTitle.trim();
             const page = pageFor(rawInput);
             if (page) {
                 const preferredAsin = extractAsin(rawInput);
@@ -1939,7 +1952,16 @@ app.post('/api/classify', async (req, res) => {
             }
         } catch (listingErr) {
             console.warn('Listing resolve failed:', listingErr.message || listingErr);
-            return res.status(422).json({ error: listingHelp });
+            const amazonFallbackTitle = typeof rawInput === 'string' && /^https?:\/\//i.test(rawInput)
+                ? titleFromAmazonUrl(rawInput)
+                : null;
+            if (amazonFallbackTitle) {
+                productTitle = amazonFallbackTitle;
+                listing = { title: amazonFallbackTitle, details: '', image: null };
+                console.warn(`Using Amazon URL title fallback: "${amazonFallbackTitle}"`);
+            } else {
+                return res.status(422).json({ error: listingHelp });
+            }
         }
         // ── Supabase Manual Override Check ──
         let overrideHsCode = null;
