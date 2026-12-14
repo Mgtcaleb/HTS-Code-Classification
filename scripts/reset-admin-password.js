@@ -6,14 +6,16 @@ const { createClient } = require('@supabase/supabase-js');
 async function main() {
     const email = String(process.argv[2] || '').trim().toLowerCase();
     const supabaseUrl = String(process.env.SUPABASE_URL || '').trim();
-    const serviceKey = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+    const adminKey = String(process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 
     if (!email) throw new Error('Usage: node scripts/reset-admin-password.js <admin-email>');
-    if (!supabaseUrl || !serviceKey) {
-        throw new Error('Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in your local environment first.');
+    if (!supabaseUrl || !adminKey) {
+        throw new Error('Set SUPABASE_URL and SUPABASE_SECRET_KEY in your local environment first.');
     }
 
-    const db = createClient(supabaseUrl, serviceKey);
+    const db = createClient(supabaseUrl, adminKey, {
+        auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false }
+    });
     const { data: user, error: lookupError } = await db
         .from('admin_users')
         .select('id,email,is_active')

@@ -16,12 +16,14 @@ if (supabaseUrl && supabaseKey) {
 } else {
     console.warn('Supabase credentials missing. Teaching feature disabled.');
 }
-const supabaseServiceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').replace(/[\'"]/g, '').trim();
-const adminSupabase = supabaseUrl && supabaseServiceRoleKey
-    ? createClient(supabaseUrl, supabaseServiceRoleKey)
+const supabaseAdminKey = (process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '').replace(/[\'"]/g, '').trim();
+const adminSupabase = supabaseUrl && supabaseAdminKey
+    ? createClient(supabaseUrl, supabaseAdminKey, {
+        auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false }
+    })
     : null;
 if (!adminSupabase) {
-    console.warn('Admin APIs are disabled: configure SUPABASE_SERVICE_ROLE_KEY on the server.');
+    console.warn('Admin APIs are disabled: configure SUPABASE_SECRET_KEY on the server.');
 }
 
 const app = express();
