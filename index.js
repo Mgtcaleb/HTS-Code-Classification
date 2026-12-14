@@ -1158,6 +1158,14 @@ function sanitizeAndValidateClassification(productTitle, selectedHsCode, selecte
     };
 }
 
+function fullIndianArticleDescription(hsCode, articleDescription) {
+    const code = String(hsCode || '').replace(/\./g, '').trim();
+    if (code === '33049990' && /^other$/i.test(String(articleDescription || '').trim())) {
+        return 'BEAUTY OR MAKE-UP PREPARATIONS AND PREPARATIONS FOR THE CARE OF THE SKIN (OTHER THAN MEDICAMENTS), INCLUDING SUNSCREEN OR SUNTAN PREPARATIONS; MANICURE OR PEDICURE PREPARATIONS: OTHER: OTHER: OTHER';
+    }
+    return articleDescription;
+}
+
 /**
  * Apply the same anti-hallucination filters used in the main flow to a raw
  * ICEGATE candidate list (food/toxic-word protection for non-food goods,
@@ -2459,6 +2467,7 @@ app.post('/api/classify', async (req, res) => {
         }
         articleDescription = validated.articleDescription;
         productName = validated.productName;
+        articleDescription = fullIndianArticleDescription(hsCode, articleDescription);
 
         // ── Step 4: Fetch rate using the VALIDATED code ──
         let indiaData = null;
