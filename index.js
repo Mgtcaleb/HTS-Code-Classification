@@ -45,7 +45,7 @@ const openai = new OpenAI({
 });
 
 // Scrape.do API key for Amazon product scraping
-const SCRAPEDO_API_KEY = (process.env.SCRAPEDO_API_KEY || '').replace(/['\"]/g, '').trim();
+const SCRAPEDO_API_KEY = (process.env.SCRAPEDO_API_KEY || process.env.scrapedo_api_key || '').replace(/['\"]/g, '').trim();
 
 // Initialize Hugging Face AI Brain (Qwen/Qwen3.8-2.4T-A95B)
 // Prefer OpenRouter when configured; retain Hugging Face for HF-only setups.
@@ -211,8 +211,8 @@ async function searchIcegateByHeading(heading) {
     }
 }
 
-/**
-    const m = model.toLowerCase();
+function isDecisionModel(model) {
+    const m = String(model || '').toLowerCase();
     return m.includes('decision') || m.startsWith('antdigital/lingdt') || m.startsWith('typesafe/jev');
 }
 

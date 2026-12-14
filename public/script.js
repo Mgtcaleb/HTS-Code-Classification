@@ -14,6 +14,11 @@ document.addEventListener('DOMContentLoaded', () => {
     
     const resultsPanel = document.getElementById('results-panel');
     const resultsBody = document.getElementById('results-body');
+    const progressContainer = document.getElementById('progress-container');
+    const progressBarFill = document.getElementById('progress-bar-fill');
+    const progressText = document.getElementById('progress-text');
+    const progressSpeed = document.getElementById('progress-speed');
+    const stopBtn = document.getElementById('stop-btn');
 
     // ── CSV Upload Elements ──
     const csvFileInput = document.getElementById('csv-file-input');
@@ -26,6 +31,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const inputPanels = document.querySelectorAll('.input-method-panel');
 
     let csvItems = [];
+    let isProcessing = false;
+    let activeRunController = null;
 
     // ── Delimited-text Parsing (CSV / TSV) ──
     // Character-scanning parser: CRLF-safe, BOM-safe, quoted fields may
@@ -282,13 +289,15 @@ document.addEventListener('DOMContentLoaded', () => {
     // ── Amazon.in URL scraping via Scrape.do ──────────────────────────
     const AMAZON_IN_REGEX = /^https?:\/\/(?:www\.)?amazon\.in\//i;
 
-    async function scrapeAmazonProduct(url) {
+    async function scrapeAmazonProduct(url, signal) {
         try {
             const response = await fetch('/api/scrape-amazon', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ url }),
-                signal: AbortSignal.timeout(35000)
+                signal: signal
+                    ? AbortSignal.any([signal, AbortSignal.timeout(35000)])
+                    : AbortSignal.timeout(35000)
             });
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || `Scrape failed: ${response.status}`);
@@ -299,7 +308,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    async function preprocessItems(rawItems) {
+    async function preprocessItems(rawItems, signal, onScrapeProgress) {
         const results = [];
         const amazonUrls = rawItems.filter(item => AMAZON_IN_REGEX.test(item.trim()));
 
@@ -312,7 +321,10 @@ document.addEventListener('DOMContentLoaded', () => {
             setTimeout(() => toast.classList.add('show'), 10);
 
             // Scrape each Amazon URL in parallel
-            const scrapePromises = amazonUrls.map(url => scrapeAmazonProduct(url.trim()));
+            let scrapeCompleted = 0;
+            const scrapePromises = amazonUrls.map(url =>
+                scrapeAmazonProduct(url.trim(), signal).finally(() => onScrapeProgress?.(++scrapeCompleted, amazonUrls.length))
+            );
             const scrapeResults = await Promise.all(scrapePromises);
 
             toast.classList.remove('show');
@@ -353,6 +365,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     form.addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (isProcessing) return;
         
         const destinationName = destination.value ? destination.selectedOptions[0].text : 'Not selected';
         
@@ -377,20 +390,63 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
+        isProcessing = true;
+        let isStopped = false;
+        activeRunController = new AbortController();
+        submitBtn.disabled = true;
+        btnText.textContent = 'Preparing...';
+        btnText.classList.remove('hidden');
+        spinner.classList.remove('hidden');
+        resultsPanel.classList.remove('hidden');
+        resultsBody.innerHTML = '';
+        progressContainer.classList.remove('hidden');
+        progressBarFill.style.width = '0%';
+        progressBarFill.setAttribute('aria-valuenow', '0');
+        progressText.textContent = 'Preparing product details (0%)';
+        progressSpeed.textContent = '';
+        stopBtn.classList.remove('hidden');
+        stopBtn.disabled = false;
+        stopBtn.textContent = 'Stop Processing';
+        stopBtn.onclick = () => {
+            isStopped = true;
+            stopBtn.disabled = true;
+            stopBtn.textContent = 'Stopping...';
+            progressText.textContent = 'Stopping processing...';
+            activeRunController?.abort();
+        };
+
+        const finishRun = () => {
+            stopBtn.classList.add('hidden');
+            stopBtn.onclick = null;
+            submitBtn.disabled = false;
+            btnText.textContent = 'Classify Items';
+            btnText.classList.remove('hidden');
+            spinner.classList.add('hidden');
+            activeRunController = null;
+            isProcessing = false;
+        };
+
         // Pre-process items: scrape Amazon.in URLs for title & image first (non-blocking)
         let classifiedItems = rawItems.map(item => ({ original: item, title: item, isAmazon: false }));
         try {
-            classifiedItems = await preprocessItems(rawItems);
+            classifiedItems = await preprocessItems(rawItems, activeRunController.signal, (done, total) => {
+                const pct = Math.round((done / total) * 15);
+                progressBarFill.style.width = `${pct}%`;
+                progressBarFill.setAttribute('aria-valuenow', String(pct));
+                progressText.textContent = `Preparing product details: ${done} / ${total} (${pct}%)`;
+            });
         } catch (err) {
             console.warn('Amazon pre-scrape failed, classifying with original titles:', err);
         }
 
+        if (isStopped) {
+            progressText.textContent = 'Stopped during preparation (0%)';
+            finishRun();
+            return;
+        }
+
         // UI Reset
-        submitBtn.disabled = true;
-        btnText.classList.add('hidden');
-        spinner.classList.remove('hidden');
-        resultsPanel.classList.remove('hidden');
-        resultsBody.innerHTML = '';
+        btnText.textContent = 'Classifying...';
         const resultsSummary = document.getElementById('results-summary');
         if (resultsSummary) resultsSummary.classList.remove('hidden');
 
@@ -414,15 +470,8 @@ document.addEventListener('DOMContentLoaded', () => {
             rows.push(tr);
         });
 
-        const progressContainer = document.getElementById('progress-container');
-        const progressBarFill = document.getElementById('progress-bar-fill');
-        const progressText = document.getElementById('progress-text');
-        const progressSpeed = document.getElementById('progress-speed');
-        const stopBtn = document.getElementById('stop-btn');
-
         // Concurrency settings for high throughput (8 concurrent workers for bulk items)
         const CONCURRENCY = 8;
-        let isStopped = false;
         let completedCount = 0;
         let successCount = 0;
         let errorCount = 0;
@@ -433,17 +482,13 @@ document.addEventListener('DOMContentLoaded', () => {
         await trackEvent('classify', 'classify', `items:${totalItems}`, totalItems);
         const startTime = Date.now();
 
-        stopBtn.classList.remove('hidden');
-        stopBtn.disabled = false;
-        stopBtn.textContent = 'Stop Processing';
-        progressContainer.classList.remove('hidden');
-
         function updateProgress() {
-            const pct = totalItems > 0 ? Math.round((completedCount / totalItems) * 100) : 0;
+            const pct = totalItems > 0 ? 15 + Math.round((completedCount / totalItems) * 85) : 100;
             progressBarFill.style.width = `${pct}%`;
+            progressBarFill.setAttribute('aria-valuenow', String(pct));
             const elapsedSec = (Date.now() - startTime) / 1000;
             const rate = elapsedSec > 0.5 ? (completedCount / elapsedSec).toFixed(1) : '0';
-            progressText.textContent = `Processed: ${completedCount} / ${totalItems} (${pct}%) • Success: ${successCount} • Needs detail: ${detailCount} • Errors: ${errorCount}`;
+            progressText.textContent = `Classified: ${completedCount} / ${totalItems} (${pct}%) • Success: ${successCount} • Needs detail: ${detailCount} • Errors: ${errorCount}`;
             progressSpeed.textContent = `Speed: ${rate} items/sec`;
             const sTotal = document.getElementById('summary-total');
             const sSuccess = document.getElementById('summary-success');
@@ -457,13 +502,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
         updateProgress();
 
-        const stopHandler = () => {
-            isStopped = true;
-            stopBtn.disabled = true;
-            stopBtn.textContent = 'Stopping...';
-        };
-        stopBtn.onclick = stopHandler;
-
         async function processItem(i) {
             if (isStopped) return;
             const row = rows[i];
@@ -475,11 +513,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             }
 
+            let requestWasAborted = false;
             try {
                 let response = await fetch('/api/classify', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ productTitle: workingItems[i] })
+                    body: JSON.stringify({ productTitle: workingItems[i] }),
+                    signal: activeRunController.signal
                 });
 
                 // Transient bulk failures (free-tier 429/timeout during heading
@@ -494,7 +534,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         const retry = await fetch('/api/classify', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ productTitle: workingItems[i] })
+                            body: JSON.stringify({ productTitle: workingItems[i] }),
+                            signal: activeRunController.signal
                         });
                         if (retry.ok) response = retry;
                     }
@@ -570,14 +611,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 successCount++;
 
             } catch (err) {
+                if (isStopped && err.name === 'AbortError') {
+                    requestWasAborted = true;
+                    statusCell.innerHTML = '<span class="status-badge status-pending">Stopped</span>';
+                    return;
+                }
                 statusCell.innerHTML = '<span class="status-badge status-error">Error</span>';
                 row.querySelector('.col-desc').textContent = err.message;
                 const teachBtn = row.querySelector('.teach-btn');
                 if (teachBtn) teachBtn.classList.remove('hidden');
                 errorCount++;
             } finally {
-                completedCount++;
-                updateProgress();
+                if (!requestWasAborted) {
+                    completedCount++;
+                    updateProgress();
+                }
             }
         }
 
@@ -597,13 +645,14 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         await Promise.all(workers);
 
-        stopBtn.classList.add('hidden');
-        stopBtn.onclick = null;
-
-        // Restore UI
-        submitBtn.disabled = false;
-        btnText.classList.remove('hidden');
-        spinner.classList.add('hidden');
+        if (isStopped) {
+            progressText.textContent = `Stopped: ${completedCount} / ${totalItems} completed`;
+        } else {
+            progressBarFill.style.width = '100%';
+            progressBarFill.setAttribute('aria-valuenow', '100');
+            progressText.textContent = `Complete: ${completedCount} / ${totalItems} items (100%) • Success: ${successCount} • Needs detail: ${detailCount} • Errors: ${errorCount}`;
+        }
+        finishRun();
     });
 
     function escapeHTML(str) {
