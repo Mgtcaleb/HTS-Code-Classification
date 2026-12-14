@@ -1,4 +1,5 @@
 document.addEventListener('DOMContentLoaded', () => {
+    const analyticsContext = () => window.htsAnalytics?.context() || {};
     const form = document.getElementById('classify-form');
     const textarea = document.getElementById('product-titles');
     const destination = document.getElementById('destination');
@@ -518,7 +519,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 let response = await fetch('/api/classify', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ productTitle: workingItems[i] }),
+                    body: JSON.stringify({ productTitle: workingItems[i], ...analyticsContext() }),
                     signal: activeRunController.signal
                 });
 
@@ -534,7 +535,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         const retry = await fetch('/api/classify', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ productTitle: workingItems[i] }),
+                            body: JSON.stringify({ productTitle: workingItems[i], ...analyticsContext() }),
                             signal: activeRunController.signal
                         });
                         if (retry.ok) response = retry;
@@ -668,18 +669,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     // ── Event tracking: fire clicks / events to /api/analytics/event ──
     async function trackEvent(event, category, label, value) {
-        try {
-            await fetch('/api/analytics/event', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    event, category, label, value,
-                    path: window.location.pathname + window.location.search
-                })
-            }).catch(() => {}); // analytics must never block the UI
-        } catch { /* ignore */ }
+        try { await window.htsAnalytics?.track(event, category, label, value); } catch { /* analytics never blocks the UI */ }
     }
-
 
     const downloadBtn = document.getElementById('download-btn');
     if (downloadBtn) {
@@ -945,6 +936,7 @@ feedbackForm.addEventListener('submit', async (e) => {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
+                    ...analyticsContext(),
                 rating: document.getElementById('feedback-rating').value,
                 message: document.getElementById('feedback-message').value.trim(),
                 email: document.getElementById('feedback-email').value.trim() || null,

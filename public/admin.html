@@ -37,6 +37,34 @@
         .empty { color: var(--text-muted); font-style: italic; padding: 1.5rem; text-align: center; }
         .refresh { margin-bottom: 0.75rem; }
         .login-note { margin-top: 1rem; color: var(--text-faint); font-size: 0.85rem; }
+        .analytics-toolbar { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; }
+        .analytics-toolbar select { border:1px solid var(--border-light); border-radius:10px; background:#fff; padding:.55rem .75rem; color:var(--text-dark); font:inherit; }
+        .analytics-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1rem; margin:1.25rem 0; }
+        .analytics-card,.chart-card,.rank-card { background:#fff; border:1px solid var(--border-light); border-radius:18px; padding:1.15rem 1.25rem; box-shadow:0 10px 30px rgba(24,24,27,.04); }
+        .analytics-card .stat-value { font-size:1.8rem; }
+        .metric-change { color:var(--text-muted); font-size:.78rem; margin-top:.45rem; }
+        .analytics-panels { display:grid; grid-template-columns:minmax(0,2fr) minmax(260px,1fr); gap:1rem; margin:1rem 0; }
+        .chart-card h2,.rank-card h2 { font-size:1rem; margin:0 0 .9rem; }
+        .traffic-chart { display:block; width:100%; height:auto; overflow:visible; }
+        .chart-legend { display:flex; gap:1rem; color:var(--text-muted); font-size:.78rem; }
+        .legend-dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:.35rem; }
+        .rank-list { list-style:none; padding:0; margin:0; display:grid; gap:.75rem; }
+        .rank-list li { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.75rem; align-items:center; font-size:.82rem; }
+        .rank-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .rank-track { height:5px; background:#f0f0f1; border-radius:9px; margin-top:.35rem; }
+        .rank-fill { height:100%; background:#34d399; border-radius:9px; }
+        .rank-value { font-variant-numeric:tabular-nums; font-weight:650; }
+        .analytics-rank-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1rem; margin:1rem 0 1.5rem; }
+        .analytics-error { padding:.8rem 1rem; margin:1rem 0; border-radius:10px; background:#fff7ed; color:#9a3412; }
+        .table-scroll { overflow:auto; border-radius:12px; }
+        .admin-tabs { display:flex; gap:.35rem; flex-wrap:wrap; margin:1.5rem 0 .75rem; border-bottom:1px solid var(--border-light); }
+        .admin-tab { border:0; border-bottom:2px solid transparent; background:transparent; padding:.65rem .85rem; font:inherit; cursor:pointer; color:var(--text-muted); }
+        .admin-tab.active { color:#047857; border-color:#10b981; }
+        .data-panel { display:none; }
+        .data-panel.active { display:block; }
+        @media(max-width:900px) { .analytics-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .analytics-rank-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+        @media(max-width:620px) { .analytics-panels,.analytics-rank-grid { grid-template-columns:1fr; } }
+        .login-shell:has(#dashboard:not(.hidden)) { max-width:1440px; }
     </style>
 </head>
 <body class="login-page">
@@ -99,36 +127,55 @@
         <div class="admin-wrap hidden" id="dashboard">
             <div class="admin-head">
                 <div>
-                    <h1>Site Analytics</h1>
-                    <p style="color:var(--text-muted); font-size:0.9rem;">Every visit, IP, country, click and event is recorded here.</p>
+                    <h1>Analytics overview</h1>
+                    <p style="color:var(--text-muted); font-size:0.9rem;">Traffic, engagement, classifications and feedback across your site.</p>
                 </div>
-                <button class="admin-signout" id="signout-btn">Sign out</button>
+                <div class="analytics-toolbar">
+                    <label for="analytics-range">Period</label>
+                    <select id="analytics-range"><option value="7">Last 7 days</option><option value="28" selected>Last 28 days</option><option value="90">Last 90 days</option><option value="365">Last 12 months</option></select>
+                    <button class="btn-sm" id="analytics-refresh">Refresh</button>
+                    <button class="admin-signout" id="signout-btn">Sign out</button>
+                </div>
             </div>
-            <div class="stat-grid" id="stats">
-                <div class="stat-card"><div class="stat-value" id="stat-visits">0</div><div class="stat-label">Total visits</div></div>
-                <div class="stat-card"><div class="stat-value" id="stat-events">0</div><div class="stat-label">Events / clicks</div></div>
-                <div class="stat-card"><div class="stat-value" id="stat-feedback">0</div><div class="stat-label">Feedback entries</div></div>
-                <div class="stat-card"><div class="stat-value" id="stat-logins">0</div><div class="stat-label">Admin logins</div></div>
+            <div id="analytics-error" class="analytics-error hidden" role="alert"></div>
+            <section class="analytics-grid" aria-label="Key metrics">
+                <article class="analytics-card"><div class="stat-value" id="metric-views">—</div><div class="stat-label">Page views</div><div class="metric-change">All recorded pages</div></article>
+                <article class="analytics-card"><div class="stat-value" id="metric-visitors">—</div><div class="stat-label">Unique visitors</div><div class="metric-change">Distinct browser IDs</div></article>
+                <article class="analytics-card"><div class="stat-value" id="metric-sessions">—</div><div class="stat-label">Sessions</div><div class="metric-change">Browser sessions</div></article>
+                <article class="analytics-card"><div class="stat-value" id="metric-bounce">—</div><div class="stat-label">Bounce rate</div><div class="metric-change">Sessions with one page view</div></article>
+                <article class="analytics-card"><div class="stat-value" id="metric-duration">—</div><div class="stat-label">Avg. session</div><div class="metric-change">Time between page views</div></article>
+                <article class="analytics-card"><div class="stat-value" id="metric-classifications">—</div><div class="stat-label">Classifications</div><div class="metric-change" id="metric-classification-success">—</div></article>
+                <article class="analytics-card"><div class="stat-value" id="metric-events">—</div><div class="stat-label">Events</div><div class="metric-change">Clicks and product actions</div></article>
+                <article class="analytics-card"><div class="stat-value" id="metric-feedback">—</div><div class="stat-label">Feedback</div><div class="metric-change" id="metric-rating">Average rating —</div></article>
+                <article class="analytics-card"><div class="stat-value" id="metric-logins">—</div><div class="stat-label">Admin logins</div><div class="metric-change" id="metric-failed-logins">— failed attempts</div></article>
             </div>
-            <div class="tab-panel active" id="panel-visits">
-                <div class="refresh"><button class="btn-sm" onclick="loadTable('visits')">Refresh</button></div>
-                <table id="tbl-visits"><thead><tr><th>Time</th><th>IP</th><th>Country</th><th>Path</th><th>Method</th><th>Status</th><th>UA</th></tr></thead><tbody></tbody></table>
+            <div class="analytics-panels">
+                <section class="chart-card"><h2>Traffic and classifications</h2><div class="chart-legend"><span><i class="legend-dot" style="background:#10b981"></i>Page views</span><span><i class="legend-dot" style="background:#6366f1"></i>Visitors</span><span><i class="legend-dot" style="background:#f59e0b"></i>Classifications</span></div><svg id="traffic-chart" class="traffic-chart" viewBox="0 0 900 280" role="img" aria-label="Daily page views, visitors and classifications"><text x="50%" y="50%" text-anchor="middle" fill="#71717a">Loading analytics…</text></svg></section>
+                <section class="chart-card"><h2>Top events</h2><ol class="rank-list" id="rank-events"></ol></section>
             </div>
-            <div class="tab-panel" id="panel-events">
-                <div class="refresh"><button class="btn-sm" onclick="loadTable('events')">Refresh</button></div>
-                <table id="tbl-events"><thead><tr><th>Time</th><th>Country</th><th>Event</th><th>Category</th><th>Label</th><th>Value</th><th>Path</th></tr></thead><tbody></tbody></table>
+            <div class="analytics-rank-grid">
+                <section class="rank-card"><h2>Top pages</h2><ol class="rank-list" id="rank-pages"></ol></section>
+                <section class="rank-card"><h2>Countries</h2><ol class="rank-list" id="rank-countries"></ol></section>
+                <section class="rank-card"><h2>Traffic sources</h2><ol class="rank-list" id="rank-sources"></ol></section>
+                <section class="rank-card"><h2>Devices</h2><ol class="rank-list" id="rank-devices"></ol></section>
+                <section class="rank-card"><h2>Browsers</h2><ol class="rank-list" id="rank-browsers"></ol></section>
             </div>
-            <div class="tab-panel" id="panel-feedback">
-                <div class="refresh"><button class="btn-sm" onclick="loadTable('feedback')">Refresh</button></div>
-                <table id="tbl-feedback"><thead><tr><th>Time</th><th>Rating</th><th>Country</th><th>Message</th><th>Email</th><th>Page</th></tr></thead><tbody></tbody></table>
+            <nav class="admin-tabs" aria-label="Analytics detail tables">
+                <button class="admin-tab active" data-table="visits">Visits</button><button class="admin-tab" data-table="events">Events</button><button class="admin-tab" data-table="feedback">Feedback</button><button class="admin-tab" data-table="logins">Admin logins</button>
+            </nav>
+            <div class="data-panel active" id="panel-visits">
+                <div class="refresh"><button class="btn-sm" onclick="loadTable('visits')">Refresh rows</button></div>
+                <div class="table-scroll"><table id="tbl-visits"><thead><tr><th>Time</th><th>IP</th><th>Country</th><th>Path</th><th>Device</th><th>Browser</th><th>Referer</th></tr></thead><tbody></tbody></table></div>
             </div>
-            <div class="tab-panel" id="panel-logins">
-                <div class="refresh"><button class="btn-sm" onclick="loadTable('logins')">Refresh</button></div>
-                <table id="tbl-logins"><thead><tr><th>Time</th><th>Email</th><th>Country</th><th>Success</th></tr></thead><tbody></tbody></table>
+            <div class="data-panel" id="panel-events">
+                <div class="refresh"><button class="btn-sm" onclick="loadTable('events')">Refresh rows</button></div>
+                <div class="table-scroll"><table id="tbl-events"><thead><tr><th>Time</th><th>IP</th><th>Country</th><th>Event</th><th>Category</th><th>Label</th><th>Value</th><th>Path</th></tr></thead><tbody></tbody></table></div>
             </div>
-            <p class="login-note" style="margin-top:2rem;">Admin authentication uses Supabase with bcrypt password hashing. All analytics data stored in Supabase tables (visits, events, feedback, logins).</p>
+            <div class="data-panel" id="panel-feedback"><div class="refresh"><button class="btn-sm" onclick="loadTable('feedback')">Refresh rows</button></div><div class="table-scroll"><table id="tbl-feedback"><thead><tr><th>Time</th><th>Rating</th><th>Country</th><th>Message</th><th>Email</th><th>Page</th></tr></thead><tbody></tbody></table></div></div>
+            <div class="data-panel" id="panel-logins"><div class="refresh"><button class="btn-sm" onclick="loadTable('logins')">Refresh rows</button></div><div class="table-scroll"><table id="tbl-logins"><thead><tr><th>Time</th><th>Email</th><th>IP</th><th>Country</th><th>Success</th></tr></thead><tbody></tbody></table></div></div>
+            <p class="login-note">Analytics are first-party and stored in your Supabase project. IP address, country (when provided by the hosting proxy), device/browser, referrer, page views, and product-action events are collected. Product titles are not saved in analytics.</p>
         </div>
     </main>
-    <script src="admin.js?v=1.0"></script>
+    <script src="admin.js?v=2.0"></script>
 </body>
 </html>

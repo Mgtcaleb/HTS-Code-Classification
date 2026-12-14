@@ -27,6 +27,7 @@ if (!adminSupabase) {
 }
 
 const app = express();
+app.set('trust proxy', 1);
 app.use(express.json());
 
 const adminSessions = new Map();
@@ -58,6 +59,59 @@ app.use((req, res, next) => {
 });
 
 app.use(express.static('public'));
+
+function getAnalyticsContext(req) {
+    const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    const ip = String(req.ip || forwarded || '').replace(/^::ffff:/, '').slice(0, 45) || null;
+    const userAgent = String(req.get('user-agent') || '').slice(0, 500) || null;
+    const country = String(req.get('cf-ipcountry') || req.get('x-country-code') || req.get('x-vercel-ip-country') || '').slice(0, 100) || null;
+    const visitorId = String(req.body?.visitorId || req.get('x-analytics-visitor-id') || '').slice(0, 64) || null;
+    const sessionId = String(req.body?.sessionId || req.get('x-analytics-session-id') || '').slice(0, 64) || null;
+    return { ip, country, user_agent: userAgent, visitor_id: visitorId, session_id: sessionId };
+}
+
+function saveAnalytics(table, row) {
+    if (!adminSupabase) return Promise.resolve({ error: new Error('Analytics storage is not configured') });
+    return adminSupabase.from(table).insert(row).then(result => {
+        if (result.error) console.warn(`Analytics insert failed (${table}):`, result.error.message);
+        return result;
+    }).catch(error => {
+        console.warn(`Analytics insert failed (${table}):`, error.message);
+        return { error };
+    });
+}
+
+function recordAdminLogin(req, email, success) {
+    return saveAnalytics('logins', {
+        ...getAnalyticsContext(req),
+        email: String(email || '').trim().toLowerCase().slice(0, 255) || null,
+        success: Boolean(success)
+    });
+}
+
+// Capture server-side outcomes for important API actions even if client-side
+// JavaScript is interrupted. Product text and request bodies are never stored.
+app.use((req, res, next) => {
+    if (req.method !== 'POST' || !['/api/classify', '/api/scrape-amazon'].includes(req.path)) return next();
+    const startedAt = Date.now();
+    res.once('finish', () => {
+        const durationMs = Date.now() - startedAt;
+        const context = getAnalyticsContext(req);
+        saveAnalytics('events', {
+            ...context,
+            event: req.path === '/api/classify'
+                ? (res.statusCode === 422 ? 'classification_needs_detail' : res.statusCode >= 400 ? 'classification_error' : 'classification_success')
+                : (res.statusCode >= 400 ? 'amazon_scrape_error' : 'amazon_scrape_success'),
+            category: req.path === '/api/classify' ? 'classification' : 'scrape',
+            label: String(res.statusCode),
+            value: durationMs,
+            path: req.path,
+            duration_ms: durationMs,
+            status_code: res.statusCode
+        });
+    });
+    next();
+});
 
 // Serve the admin console at its clean URL as well as /admin.html.
 app.get('/admin', (req, res) => {
@@ -1760,6 +1814,73 @@ app.get('/api/ping', (req, res) => {
     });
 });
 
+function analyticsPath(value, fallback = '/') {
+    const raw = String(value || fallback).slice(0, 500);
+    try { return new URL(raw, 'https://analytics.local').pathname.slice(0, 300) || '/'; }
+    catch { return fallback; }
+}
+
+function analyticsRefererHost(value) {
+    try { return new URL(String(value || '')).hostname.slice(0, 255) || null; }
+    catch { return null; }
+}
+
+app.post('/api/analytics/visit', async (req, res) => {
+    if (!adminSupabase) return res.status(503).json({ success: false, error: 'Analytics storage is not configured' });
+    const context = getAnalyticsContext(req);
+    const path = analyticsPath(req.body?.path);
+    if (path === '/admin' || path.startsWith('/api/')) return res.status(204).end();
+    const { error } = await saveAnalytics('visits', {
+        ...context,
+        path,
+        page_title: String(req.body?.pageTitle || '').slice(0, 200) || null,
+        method: 'GET',
+        referer: analyticsRefererHost(req.body?.referer || req.get('referer')),
+        device: String(req.body?.device || '').slice(0, 40) || null,
+        browser: String(req.body?.browser || '').slice(0, 80) || null,
+        status_code: 200
+    });
+    if (error) return res.status(503).json({ success: false, error: 'Could not record page view' });
+    return res.status(202).json({ success: true });
+});
+
+app.post('/api/analytics/event', async (req, res) => {
+    if (!adminSupabase) return res.status(503).json({ success: false, error: 'Analytics storage is not configured' });
+    const event = String(req.body?.event || '').trim().slice(0, 100);
+    if (!/^[a-z0-9_.:-]+$/i.test(event)) return res.status(400).json({ success: false, error: 'Invalid event name' });
+    const numericValue = Number(req.body?.value);
+    const { error } = await saveAnalytics('events', {
+        ...getAnalyticsContext(req),
+        event,
+        category: String(req.body?.category || 'interaction').slice(0, 100),
+        label: String(req.body?.label || '').slice(0, 200) || null,
+        value: Number.isFinite(numericValue) ? Math.max(-2147483648, Math.min(2147483647, Math.round(numericValue))) : null,
+        path: analyticsPath(req.body?.path),
+        page_title: String(req.body?.pageTitle || '').slice(0, 200) || null
+    });
+    if (error) return res.status(503).json({ success: false, error: 'Could not record event' });
+    return res.status(202).json({ success: true });
+});
+
+app.post('/api/feedback', async (req, res) => {
+    if (!adminSupabase) return res.status(503).json({ success: false, error: 'Feedback storage is not configured' });
+    const message = String(req.body?.message || '').trim().slice(0, 5000);
+    const rating = Number.parseInt(req.body?.rating, 10);
+    if (!message || !Number.isInteger(rating) || rating < 1 || rating > 5) {
+        return res.status(400).json({ success: false, error: 'A message and rating from 1 to 5 are required' });
+    }
+    const email = String(req.body?.email || '').trim().slice(0, 255);
+    const { error } = await saveAnalytics('feedback', {
+        ...getAnalyticsContext(req),
+        rating,
+        message,
+        email: email || null,
+        page: analyticsPath(req.body?.page)
+    });
+    if (error) return res.status(503).json({ success: false, error: 'Could not save feedback' });
+    return res.status(202).json({ success: true });
+});
+
 // Admin authentication and analytics API. Keep all responses JSON so browser
 // clients never try to parse the Express HTML 404 page as a login response.
 app.post('/api/login', async (req, res) => {
@@ -1784,6 +1905,7 @@ app.post('/api/login', async (req, res) => {
             return res.status(503).json({ success: false, error: 'Admin authentication is temporarily unavailable' });
         }
         if (!user || user.is_active === false) {
+            recordAdminLogin(req, email, false);
             return res.status(401).json({ success: false, error: 'Invalid credentials' });
         }
 
@@ -1791,6 +1913,7 @@ app.post('/api/login', async (req, res) => {
             && user.password_hash.length > 0
             && await bcrypt.compare(password, user.password_hash);
         if (!passwordMatches) {
+            recordAdminLogin(req, email, false);
             return res.status(401).json({ success: false, error: 'Invalid credentials' });
         }
 
@@ -1805,6 +1928,7 @@ app.post('/api/login', async (req, res) => {
             path: '/',
             maxAge: ADMIN_SESSION_TTL_MS
         });
+        recordAdminLogin(req, user.email, true);
 
         // last_login_at is optional; don't fail authentication if the column is absent.
         await adminSupabase.from('admin_users').update({ last_login_at: new Date().toISOString() }).eq('id', user.id);
@@ -1876,6 +2000,22 @@ app.get('/api/admin/summary', requireAdmin, async (req, res) => {
     } catch (error) {
         console.error('Admin summary failed:', error.message);
         return res.status(500).json({ success: false, error: 'Could not load admin summary' });
+    }
+});
+
+app.get('/api/admin/dashboard', requireAdmin, async (req, res) => {
+    if (!adminSupabase) return res.status(503).json({ success: false, error: 'Analytics storage is not configured' });
+    const days = Math.max(1, Math.min(Number.parseInt(req.query.days, 10) || 28, 365));
+    try {
+        const { data, error } = await adminSupabase.rpc('analytics_dashboard', { days_back: days });
+        if (error) {
+            console.error('Analytics dashboard query failed:', error.message);
+            return res.status(503).json({ success: false, error: 'Analytics dashboard migration is not installed yet' });
+        }
+        return res.json({ success: true, ...data });
+    } catch (error) {
+        console.error('Analytics dashboard failed:', error.message);
+        return res.status(500).json({ success: false, error: 'Could not load analytics dashboard' });
     }
 });
 
@@ -2076,7 +2216,7 @@ function extractAmazonProduct(html) {
 }
 
 app.post('/api/classify', async (req, res) => {
-    console.log('Received request with body:', req.body);
+    console.log('Received classification request.');
     
     try {
         let { productTitle } = req.body;
