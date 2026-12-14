@@ -1,0 +1,17 @@
+# robots.txt for HTS Code Classifier (buddydrop.space)
+User-agent: *
+Allow: /
+
+# Disallow non-public/admin routes
+Disallow: /api/
+Disallow: /login.html
+Disallow: /generate-favicons.html
+
+# Sitemap location
+Sitemap: https://buddydrop.space/sitemap.xml
+
+# Crawl-delay for polite bots (optional)
+Crawl-delay: 10
+
+# Host directive (helps some engines)
+Host: https://buddydrop.space
