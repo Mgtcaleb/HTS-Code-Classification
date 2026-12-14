@@ -5,6 +5,7 @@ Allow: /
 # Disallow non-public/admin routes
 Disallow: /api/
 Disallow: /login.html
+Disallow: /admin.html
 Disallow: /generate-favicons.html
 
 # Sitemap location

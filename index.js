@@ -673,6 +673,22 @@ const HTS_TAXONOMY_RULES = [
         ]
     },
     {
+        category: "Sarees, Silk & Traditional Garments",
+        pattern: /\b(saree|sari|silk\s*saree|art\s*silk\s*saree|kanjivaram|banarasi|patola|bandhani|chanderi|maheshwari|pattu|pavada|lehenga|ghagra|choli|blouse\s*piece|salwar\s*suit|kurta|kurti|sherwani|dhoti|lungi|angavastram|dupatta|stole|shawl)\b/i,
+        headings: ["5007", "5407", "5408", "6211", "6212"],
+        allowedChapters: ["50", "54", "62"],
+        keywords: ["woven fabrics silk", "woven fabrics synthetic", "garments women", "sarees synthetic", "sarees artificial"],
+        fallbackCandidates: [
+            { code: "54071019", desc: "Woven fabrics of synthetic filament yarn: other, saree fabrics" },
+            { code: "54081019", desc: "Woven fabrics of artificial filament yarn: other, saree fabrics" },
+            { code: "62114290", desc: "Women's or girls' sarees, of synthetic fibres" },
+            { code: "62114390", desc: "Women's or girls' sarees, of artificial fibres" },
+            { code: "62114990", desc: "Women's or girls' sarees, of other textile materials" },
+            { code: "50072019", desc: "Woven fabrics of silk: other, saree fabrics" },
+            { code: "50079019", desc: "Other woven fabrics of silk: other, saree fabrics" }
+        ]
+    },
+    {
         category: "Hoodies & Sweatshirts",
         pattern: /\b(hoodie|sweatshirt|pullover|cardigan|sweater|fleece)\b/i,
         headings: ["6110"],

@@ -430,6 +430,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Use classified items (scraped Amazon titles fall back to originals)
         const workingItems = classifiedItems.map(c => c.title || c.original || '');
         const totalItems = workingItems.length;
+        await trackEvent('classify', 'classify', `items:${totalItems}`, totalItems);
         const startTime = Date.now();
 
         stopBtn.classList.remove('hidden');
@@ -616,15 +617,30 @@ document.addEventListener('DOMContentLoaded', () => {
             }[tag] || tag)
         );
     }
+    // ── Event tracking: fire clicks / events to /api/analytics/event ──
+    async function trackEvent(event, category, label, value) {
+        try {
+            await fetch('/api/analytics/event', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    event, category, label, value,
+                    path: window.location.pathname + window.location.search
+                })
+            }).catch(() => {}); // analytics must never block the UI
+        } catch { /* ignore */ }
+    }
+
 
     const downloadBtn = document.getElementById('download-btn');
     if (downloadBtn) {
-        downloadBtn.addEventListener('click', () => {
+        downloadBtn.addEventListener('click', async () => {
             const rows = Array.from(resultsBody.querySelectorAll('tr'));
             if (rows.length === 0) {
                 alert('No results to download yet.');
                 return;
             }
+            await trackEvent('download', 'download', 'csv', rows.length);
 
             let csvContent = "Original Title,Export Destination,Refined Name,Article Description,ITC-HS Code,India Description,India Import Policy,India BCD,GSTZen Validation,Status\n";
 
@@ -814,6 +830,8 @@ teachForm.addEventListener('submit', async (e) => {
     const productTitle = teachOriginalTitle.value;
     const correctHsCode = teachHsCode.value.replace(/\./g, '');
 
+    await trackEvent('teach', 'teach', correctHsCode, 1);
+
     teachSubmitBtn.textContent = 'Saving...';
     teachSubmitBtn.disabled = true;
 
@@ -839,5 +857,67 @@ teachForm.addEventListener('submit', async (e) => {
     } finally {
         teachSubmitBtn.textContent = 'Save Correction';
         teachSubmitBtn.disabled = false;
+    }
+});
+
+// ── Feedback Modal Logic ──
+const feedbackModal = document.getElementById('feedback-modal');
+const closeFeedbackModal = document.getElementById('close-feedback-modal');
+const feedbackForm = document.getElementById('feedback-form');
+const feedbackSubmitBtn = document.getElementById('feedback-submit-btn');
+const feedbackNotice = document.getElementById('feedback-notice');
+
+document.getElementById('footer-feedback-link').addEventListener('click', (e) => {
+    e.preventDefault();
+    feedbackModal.classList.remove('modal-hidden');
+    feedbackModal.classList.add('modal-visible');
+    document.getElementById('feedback-message').focus();
+});
+
+closeFeedbackModal.addEventListener('click', () => {
+    feedbackModal.classList.add('modal-hidden');
+    feedbackModal.classList.remove('modal-visible');
+});
+
+feedbackModal.addEventListener('click', (e) => {
+    if (e.target === feedbackModal) {
+        feedbackModal.classList.add('modal-hidden');
+        feedbackModal.classList.remove('modal-visible');
+    }
+});
+
+feedbackForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    feedbackSubmitBtn.disabled = true;
+    feedbackSubmitBtn.textContent = 'Sending...';
+
+    try {
+        const response = await fetch('/api/feedback', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                rating: document.getElementById('feedback-rating').value,
+                message: document.getElementById('feedback-message').value.trim(),
+                email: document.getElementById('feedback-email').value.trim() || null,
+                page: window.location.pathname + window.location.search,
+                userAgent: navigator.userAgent
+            })
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Failed to send feedback');
+
+        feedbackForm.reset();
+        feedbackNotice.classList.remove('hidden');
+        feedbackSubmitBtn.textContent = 'Send Feedback';
+        setTimeout(() => {
+            feedbackNotice.classList.add('hidden');
+            feedbackModal.classList.add('modal-hidden');
+            feedbackModal.classList.remove('modal-visible');
+        }, 1200);
+    } catch (err) {
+        alert('Error: ' + err.message);
+    } finally {
+        feedbackSubmitBtn.disabled = false;
+        feedbackSubmitBtn.textContent = 'Send Feedback';
     }
 });

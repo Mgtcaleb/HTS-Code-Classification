@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Console | HTS Code Classifier</title>
+    <meta name="description" content="Admin console — track site visits, IPs, countries, clicks and events.">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=SF+Mono&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css?v=3.3">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <meta name="theme-color" content="#34D399">
+    <style>
+        .admin-wrap { max-width: 1400px; margin: 0 auto; padding: 1.5rem 1rem; }
+        .admin-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; flex-wrap: wrap; gap: 1rem; }
+        .admin-head h1 { font-size: 1.5rem; margin: 0; color: var(--text-dark); }
+        .admin-signout { background: var(--border-light); color: var(--text-dark); border: 1px solid var(--border-light); padding: 0.55rem 1rem; border-radius: var(--radius-inner); font-size: 0.85rem; cursor: pointer; text-decoration: none; }
+        .admin-signout:hover { background: #e4e4e7; }
+        .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
+        .stat-card { background: #fff; border: 1px solid var(--border-light); border-radius: var(--radius-card); padding: 1.1rem 1.25rem; box-shadow: 0 10px 30px rgba(24,24,27,0.04); }
+        .stat-value { font-size: 1.75rem; font-weight: 700; color: var(--text-dark); letter-spacing: -0.02em; }
+        .stat-label { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-muted); margin-top: 4px; }
+        .tab-bar { display: flex; gap: 4px; margin-bottom: 1rem; border-bottom: 1px solid var(--border-light); }
+        .tab-btn { background: none; border: none; border-bottom: 2px solid transparent; padding: 0.55rem 1rem; font: inherit; font-size: 0.85rem; font-weight: 500; color: var(--text-muted); cursor: pointer; }
+        .tab-btn.active { color: var(--emerald-strong); border-bottom-color: var(--emerald-strong); }
+        .tab-btn:hover { color: var(--text-dark); }
+        .tab-panel { display: none; }
+        .tab-panel.active { display: block; animation: fadeInUp 0.4s var(--ease-out); }
+        table { width: 100%; border-collapse: collapse; min-width: 700px; background: #fff; border: 1px solid var(--border-light); border-radius: var(--radius-inner); overflow: hidden; }
+        th { background: var(--bg-light); font-size: 0.68rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-muted); text-align: left; padding: 0.8rem 1rem; border-bottom: 1px solid var(--border-light); }
+        td { font-size: 0.85rem; color: var(--text-body); padding: 0.75rem 1rem; border-bottom: 1px solid #f0f0f1; font-family: 'SF Mono','Monaco',monospace; }
+        tr:hover td { background: #fafafa; }
+        .country-badge { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 999px; background: var(--emerald-tint); color: var(--emerald-strong); font-size: 0.75rem; font-weight: 600; border: 1px solid rgba(52,211,153,0.3); }
+        .btn-sm { background: var(--bg-light); border: 1px solid var(--border-light); color: var(--text-dark); padding: 0.3rem 0.65rem; border-radius: 0.5rem; font-size: 0.78rem; cursor: pointer; font: inherit; }
+        .btn-sm:hover { background: var(--emerald-tint); color: var(--emerald-strong); border-color: rgba(52,211,153,0.4); }
+        .empty { color: var(--text-muted); font-style: italic; padding: 1.5rem; text-align: center; }
+        .refresh { margin-bottom: 0.75rem; }
+        .login-note { margin-top: 1rem; color: var(--text-faint); font-size: 0.85rem; }
+    </style>
+</head>
+<body class="login-page">
+    <main class="login-shell">
+        <a class="login-brand" href="/" aria-label="HTS Code Classifier home">
+            <span class="brand-mark"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2L2 7l10 5 10-5-10-5z"></path><path d="M2 17l10 5 10-5"></path><path d="M2 12l10 5 10-5"></path></svg></span>
+            <span>Admin Console</span>
+        </a>
+
+        <section class="login-card" id="login-card" aria-labelledby="admin-title">
+            <p class="eyebrow eyebrow-light"><span class="eyebrow-dot"></span>Admin sign-in</p>
+            <h1 id="admin-title">Admin Console</h1>
+            <p class="login-sub">View site visits, IPs, countries, clicks and events — your own Google Console.</p>
+            <div id="login-alert" class="login-alert hidden" role="alert"></div>
+            <form id="login-form" novalidate>
+                <div class="form-control-group">
+                    <label for="admin-email" class="form-label">Email</label>
+                    <input id="admin-email" name="email" type="email" autocomplete="email" class="login-input" placeholder="admin@hts.classifier" required aria-describedby="email-error">
+                    <p id="email-error" class="field-error hidden">Enter your admin email.</p>
+                </div>
+                <div class="form-control-group">
+                    <label for="admin-password" class="form-label">Password</label>
+                    <div class="password-field">
+                        <input id="admin-password" name="password" type="password" autocomplete="current-password" class="login-input" placeholder="••••••••" required aria-describedby="password-error">
+                        <button type="button" id="toggle-password" class="password-toggle" aria-label="Show password" aria-pressed="false">Show</button>
+                    </div>
+                    <p id="password-error" class="field-error hidden">Enter your password.</p>
+                </div>
+                <button type="submit" id="admin-submit" class="action-btn action-btn-dark login-submit">
+                    <span class="btn-label" id="admin-btn-label">Sign in</span>
+                    <span id="admin-spinner" class="btn-spinner spinner hidden"></span>
+                </button>
+            </form>
+            <p class="login-demo" style="margin-top:1.25rem;">Demo credentials: <code>admin@hts.classifier</code> / <code>admin123</code></p>
+            <a class="login-back" href="/">&larr; Back to classifier</a>
+        </section>
+
+        <div class="admin-wrap hidden" id="dashboard">
+            <div class="admin-head">
+                <div>
+                    <h1>Site Analytics</h1>
+                    <p style="color:var(--text-muted); font-size:0.9rem;">Every visit, IP, country, click and event is recorded here.</p>
+                </div>
+                <button class="admin-signout" id="signout-btn">Sign out</button>
+            </div>
+            <div class="stat-grid" id="stats">
+                <div class="stat-card"><div class="stat-value" id="stat-visits">0</div><div class="stat-label">Total visits</div></div>
+                <div class="stat-card"><div class="stat-value" id="stat-events">0</div><div class="stat-label">Events / clicks</div></div>
+                <div class="stat-card"><div class="stat-value" id="stat-feedback">0</div><div class="stat-label">Feedback entries</div></div>
+                <div class="stat-card"><div class="stat-value" id="stat-logins">0</div><div class="stat-label">Admin logins</div></div>
+            </div>
+            <div class="tab-panel active" id="panel-visits">
+                <div class="refresh"><button class="btn-sm" onclick="loadTable('visits')">Refresh</button></div>
+                <table id="tbl-visits"><thead><tr><th>Time</th><th>IP</th><th>Country</th><th>Path</th><th>Method</th><th>Status</th><th>UA</th></tr></thead><tbody></tbody></table>
+            </div>
+            <div class="tab-panel" id="panel-events">
+                <div class="refresh"><button class="btn-sm" onclick="loadTable('events')">Refresh</button></div>
+                <table id="tbl-events"><thead><tr><th>Time</th><th>Country</th><th>Event</th><th>Category</th><th>Label</th><th>Value</th><th>Path</th></tr></thead><tbody></tbody></table>
+            </div>
+            <div class="tab-panel" id="panel-feedback">
+                <div class="refresh"><button class="btn-sm" onclick="loadTable('feedback')">Refresh</button></div>
+                <table id="tbl-feedback"><thead><tr><th>Time</th><th>Rating</th><th>Country</th><th>Message</th><th>Email</th><th>Page</th></tr></thead><tbody></tbody></table>
+            </div>
+            <div class="tab-panel" id="panel-logins">
+                <div class="refresh"><button class="btn-sm" onclick="loadTable('logins')">Refresh</button></div>
+                <table id="tbl-logins"><thead><tr><th>Time</th><th>Email</th><th>Country</th><th>Success</th></tr></thead><tbody></tbody></table>
+            </div>
+            <p class="login-note" style="margin-top:2rem;">Admin authentication uses Supabase with bcrypt password hashing. All analytics data stored in Supabase tables (visits, events, feedback, logins).</p>
+        </div>
+    </main>
+    <script src="admin.js?v=1.0"></script>
+</body>
+</html>

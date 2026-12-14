@@ -3,8 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>HS Code Classification | Professional Edition</title>
-    <meta name="description" content="Accurate 8-digit ITC-HS code classification from product titles, ASINs and links — with India import duty, policy and BCD.">
+    <title>HTS Code Classifier | HS Code, HSN Code, Import Duty & Export Duty Lookup</title>
+    <meta name="description" content="Classify products under HTS, HS Code and HSN Code with India import duty, export duty, BCD and ITC-HS codes. Paste product titles, Amazon ASINs or marketplace links for accurate 8-digit classification.">
+    <meta name="keywords" content="HTS code, HS code, HSN code, import duty, export duty, ITC-HS code, India import duty, India export duty, BCD, harmonized system code, HS code classifier, tariff classification">
+    <meta name="google-site-verification" content="PLACEHOLDER_VERIFY">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -22,9 +24,9 @@
     <!-- Open Graph / Facebook -->
     <meta property="og:type" content="website">
     <meta property="og:url" content="https://buddydrop.space/">
-    <meta property="og:title" content="HS Code Classification | Professional Edition">
-    <meta property="og:description" content="Accurate 8-digit ITC-HS code classification from product titles, ASINs and links — with India import duty, policy and BCD.">
-    <meta property="og:site_name" content="HS Code Classifier">
+    <meta property="og:title" content="HTS Code Classifier | HS Code, HSN Code, Import Duty & Export Duty Lookup">
+    <meta property="og:description" content="Classify products under HTS, HS Code and HSN Code with India import duty, export duty, BCD and ITC-HS codes. Paste product titles, Amazon ASINs or marketplace links for accurate 8-digit classification.">
+    <meta property="og:site_name" content="HTS Code Classifier">
     <meta property="og:locale" content="en_IN">
     <meta property="og:image" content="https://buddydrop.space/favicon.svg">
 
@@ -41,9 +43,9 @@
     {
       "@context": "https://schema.org",
       "@type": "WebApplication",
-      "name": "HS Code Classifier",
+      "name": "HTS Code Classifier",
       "url": "https://buddydrop.space/",
-      "description": "Accurate 8-digit ITC-HS code classification from product titles, ASINs and links — with India import duty, policy and BCD.",
+      "description": "Classify products under HTS, HS Code and HSN Code with India import duty, export duty, BCD and ITC-HS codes.",
       "applicationCategory": "BusinessApplication",
       "operatingSystem": "webBrowser",
       "offers": {
@@ -112,13 +114,13 @@
         <main>
             <!-- ============ HERO (dark, immersive) ============ -->
             <section class="hero" aria-label="Introduction">
-                <img class="hero-bg-img" src="https://images.unsplash.com/photo-1451187580459-136911bd7c6c?q=80&amp;w=2400&amp;auto=format&amp;fit=crop" alt="" aria-hidden="true">
+                <img class="hero-bg-img" src="https://images.unsplash.com/photo-1451187580459-136911bd7c6c?q=80&amp;w=2400&amp;auto=format&amp;fit=crop" alt="HTS code classifier hero background with import export shipping containers" aria-hidden="true">
                 <div class="hero-bg-word" aria-hidden="true">CLASSIFY</div>
                 <div class="hero-inner">
                     <div class="hero-copy" data-reveal>
-                        <p class="eyebrow eyebrow-dark"><span class="eyebrow-dot"></span>ITC-HS classification · India imports &amp; exports</p>
-                        <h1>HS codes,<br>classified in<br><span class="hero-accent">seconds.</span></h1>
-                        <p class="hero-sub">Paste product titles, Amazon ASINs or marketplace links. Get an accurate 8-digit HS code with India import policy, BCD and duty — one item, or a thousand.</p>
+                        <p class="eyebrow eyebrow-dark"><span class="eyebrow-dot"></span>HTS code · HS code · HSN code · India import &amp; export duty</p>
+                        <h1>HTS code, HS code &amp; HSN code<br>classified in<br><span class="hero-accent">seconds.</span></h1>
+                        <p class="hero-sub">Paste product titles, Amazon ASINs or marketplace links. Get an accurate 8-digit HS code with India import policy, BCD, import duty and export duty — one item, or a thousand. Our HTS Code Classifier and HSN Code lookup tool helps you classify products for import and export duty compliance.</p>
                         <div class="hero-actions">
                             <a href="#classify" class="action-btn action-btn-light"><span>Start classifying</span>
                                 <span class="btn-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg></span>
@@ -171,8 +173,8 @@
                                 <button type="button" class="input-tab" data-method="csv">Upload CSV · XLSX</button>
                             </div>
                             <div class="input-method-panel active" data-method="textarea">
-                                <textarea id="product-titles" class="form-textarea" name="product-titles" placeholder="iron plant stand metal floor display&#10;B0FLPB5569&#10;https://www.amazon.in/dp/B0FLPB5569&#10;https://buyhatke.com/amazon-dot-key-barrier-repair-moisturizer-..." required aria-label="Product titles, ASINs, or links"></textarea>
-                                <p class="textarea-hint">One item per line. Supports product titles, Amazon ASINs (e.g., B0FLPB5569), and Amazon / BuyHatke product links.</p>
+                                <textarea id="product-titles" class="form-textarea" name="product-titles" required aria-label="Product titles, ASINs, or links"></textarea>
+                                <p class="textarea-hint">Enter one item per line — product titles, Amazon ASINs or product links.</p>
                             </div>
                             <div class="input-method-panel" data-method="csv">
                                 <div class="csv-upload-area" id="csv-upload-area">
@@ -417,9 +419,44 @@
                     </article>
                 </div>
             </section>
+            <!-- ============ SEO INFO (light) ============ -->
+            <section class="panel-light" id="hts-info" aria-label="HTS HS code information">
+                <div class="section-header" data-reveal>
+                    <div>
+                        <p class="eyebrow eyebrow-light"><span class="eyebrow-dot"></span>Understanding HS codes</p>
+                        <h2>HTS code, HS code, HSN code, import duty &amp; export duty explained</h2>
+                    </div>
+                </div>
+                <div class="capability-grid">
+                    <div class="capability-item">
+                        <span class="capability-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 15.888A10 10 0 1 0 12.888 2H17a10 10 0 0 1 3 13.888z"></path></svg></span>
+                        <span>HTS code (Harmonized Tariff Schedule)</span>
+                    </div>
+                    <div class="capability-item">
+                        <span class="capability-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 15.888A10 10 0 1 0 12.888 2H17a10 10 0 0 1 3 13.888z"></path></svg></span>
+                        <span>HS code (Harmonized System code)</span>
+                    </div>
+                    <div class="capability-item">
+                        <span class="capability-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 15.888A10 10 0 1 0 12.888 2H17a10 10 0 0 1 3 13.888z"></path></svg></span>
+                        <span>HSN code (Harmonized System of Nomenclature)</span>
+                    </div>
+                    <div class="capability-item">
+                        <span class="capability-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 15.888A10 10 0 1 0 12.888 2H17a10 10 0 0 1 3 13.888z"></path></svg></span>
+                        <span>Import duty &amp; BCD lookup</span>
+                    </div>
+                    <div class="capability-item">
+                        <span class="capability-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 15.888A10 10 0 1 0 12.888 2H17a10 10 0 0 1 3 13.888z"></path></svg></span>
+                        <span>Export duty classification</span>
+                    </div>
+                </div>
+                <div class="feature-lede" style="margin-top:2rem;">
+                    Our classifier helps importers and exporters find the correct 8-digit ITC-HS code for any product, with India import duty (Basic Customs Duty), import policy and export duty information. Enter a product title, Amazon ASIN or marketplace link to get started.
+                </div>
+            </section>
+
             <!-- ============ CTA (dark) ============ -->
             <section class="cta-section" aria-label="Get started">
-                <img class="cta-bg-img" src="https://images.unsplash.com/photo-1578575437130-527eed3abbec?q=80&amp;w=2400&amp;auto=format&amp;fit=crop" alt="" aria-hidden="true">
+                <img class="cta-bg-img" src="https://images.unsplash.com/photo-1578575437130-527eed3abbec?q=80&amp;w=2400&amp;auto=format&amp;fit=crop" alt="CTA section background with HS code import export duty containers" aria-hidden="true">
                 <div class="cta-inner" data-reveal>
                     <p class="eyebrow eyebrow-dark"><span class="eyebrow-dot"></span>Ready when you are</p>
                     <h2>Classify your<br>first batch <span class="hero-accent">now.</span></h2>
@@ -443,6 +480,7 @@
                 <a href="privacy.html" class="footer-link">Privacy</a>
                 <a href="terms.html" class="footer-link">Terms</a>
                 <a href="contact.html" class="footer-link">Contact</a>
+                <a href="#" class="footer-link" id="footer-feedback-link">Feedback</a>
                 <a href="#top" class="footer-link">Back to top</a>
             </nav>
         </footer>
@@ -466,6 +504,38 @@
                     <input type="text" id="teach-hs-code" placeholder="e.g. 33051000" required pattern="[\d\.]{4,12}">
                 </div>
                 <button type="submit" id="teach-submit-btn">Save Correction</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Feedback Modal -->
+    <div id="feedback-modal" class="modal-hidden">
+        <div class="modal-content glass-panel">
+            <button type="button" class="close-btn" id="close-feedback-modal" aria-label="Close">&times;</button>
+            <p class="eyebrow eyebrow-light"><span class="eyebrow-dot"></span>Help us improve</p>
+            <h2>Send Feedback</h2>
+            <p>Tell us how we can make the HS Code Classifier better.</p>
+            <form id="feedback-form">
+                <div class="form-group">
+                    <label for="feedback-rating">Your experience</label>
+                    <select id="feedback-rating" class="form-select">
+                        <option value="5">★★★★★ Great</option>
+                        <option value="4">★★★★☆ Good</option>
+                        <option value="3">★★★☆☆ Average</option>
+                        <option value="2">★★☆☆☆ Poor</option>
+                        <option value="1">★☆☆☆☆ Bad</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="feedback-message">Message</label>
+                    <textarea id="feedback-message" class="form-textarea" rows="4" placeholder="What could we improve?" required></textarea>
+                </div>
+                <div class="form-group">
+                    <label for="feedback-email">Email (optional)</label>
+                    <input type="email" id="feedback-email" class="form-textarea" placeholder="you@company.com">
+                </div>
+                <button type="submit" id="feedback-submit-btn">Send Feedback</button>
+                <p id="feedback-notice" class="hidden" style="color:var(--emerald-strong); font-size:0.9rem; margin-top:0.75rem;">Thank you for your feedback!</p>
             </form>
         </div>
     </div>
