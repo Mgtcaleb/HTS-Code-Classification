@@ -101,12 +101,13 @@ CREATE POLICY "Deny client reads on feedback" ON feedback FOR SELECT USING (fals
 CREATE POLICY "Server can insert logins" ON logins FOR INSERT WITH CHECK (true);
 CREATE POLICY "Deny client reads on logins" ON logins FOR SELECT USING (false);
 
--- 3. Default Admin User (email: admin@hts.classifier, password: admin123)
--- REPLACE THE HASH BELOW WITH YOUR OWN bcrypt HASH FOR PRODUCTION!
--- Generate: npm install bcrypt && node -e "console.log(require('bcrypt').hashSync('your_password', 12))"
+-- 3. Default Admin User (Production)
+-- Email: caleb@buddydrop.space
+-- Password: Magenta@2017 (hashed with bcrypt cost 12)
+-- Generate new hash: node -e "console.log(require('bcrypt').hashSync('your_password', 12))"
 
 INSERT INTO admin_users (email, password_hash, is_active) VALUES
-    ('admin@hts.classifier', '$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/X4.VfN7fM5qfH3L3K', true)
+    ('caleb@buddydrop.space', '$2b$12$nYJ7PpSSF6TchLOZKFAwQuU3Zssf4JEDKryDAaaZIlfndDWOtLGZm', true)
 ON CONFLICT (email) DO NOTHING;
 
 -- 4. SSL/TLS - Supabase enforces TLS 1.2+ automatically on all connections.
