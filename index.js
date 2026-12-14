@@ -1704,7 +1704,6 @@ async function checkServiceHealth() {
 
     serviceHealth.lastChecked = Date.now();
     console.log(`Health check complete: HF=${serviceHealth.huggingFace} OR=${serviceHealth.openRouter} USITC=${serviceHealth.usitc} ICE=${serviceHealth.icegate}`);
-    console.log(`Health check complete: HF=${serviceHealth.huggingFace} OR=${serviceHealth.openRouter} USITC=${serviceHealth.usitc} ICE=${serviceHealth.icegate} GSTZen=${serviceHealth.gstzen}`);
 }
 
 app.get('/api/ping', (req, res) => {
@@ -2337,7 +2336,6 @@ app.post('/api/classify', async (req, res) => {
         let indiaData = null;
         // Meaningful India Description is resolved just below (needs the
         // async semantic fallback); used when ICEGATE data is unavailable.
-        let gstzenValidation = null;
         if (hsCode) {
             console.log(`Step 4: Fetching Duty Rate for validated code: ${hsCode}...`);
             const [fetchedRate, fetchedIndiaData] = await Promise.all([
@@ -2356,12 +2354,6 @@ app.post('/api/classify', async (req, res) => {
             }
             console.log('India data:', indiaData);
 
-            // ── Step 5: Validate HSN code with GSTZen (Indian GST) ──
-            if (ENABLE_GSTZEN_VALIDATOR) {
-                console.log(`Step 5: Validating HSN code ${hsCode} with GSTZen...`);
-                gstzenValidation = await validateHSNCodeGSTZen(hsCode);
-                console.log('GSTZen validation:', gstzenValidation);
-            }
         }
 
         const finalResult = `product name: ${productName}\nHS Code: ${hsCode}\narticle description: ${articleDescription}\ngeneral duty rate: ${rate}`;
@@ -2380,7 +2372,6 @@ app.post('/api/classify', async (req, res) => {
             articleDescription,
             dutyRate: rate,
             india: indiaData,
-            gstzen: gstzenValidation || { valid: null, description: '', gstRate: '', error: 'GSTZen validator not enabled' },
             fastTaxonomy: fastTaxId
         };
 
