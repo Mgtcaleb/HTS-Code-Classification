@@ -1852,9 +1852,6 @@ function extractAmazonProduct(html) {
 app.post('/api/classify', async (req, res) => {
     console.log('Received request with body:', req.body);
     
-    // User is active, reset the worker timer so it doesn't run during actual usage
-    resetKeepAlive();
-    
     try {
         let { productTitle } = req.body;
         
@@ -2414,9 +2411,6 @@ app.listen(PORT, () => {
     console.log(`HS Code Classification API running on port ${PORT}`);
     console.log(`Send a POST request to http://localhost:${PORT}/api/classify`);
     
-    // Start the keep-alive worker initially
-    resetKeepAlive();
-
     // Warm the local embedding model in the background so the first classify
     // doesn't pay the cold load/download. Fire-and-forget; failures just
     // disable embeddings (status stays observable via /api/ping).
