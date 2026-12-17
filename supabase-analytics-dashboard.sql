@@ -238,3 +238,6 @@ $analytics$;
 
 REVOKE ALL ON FUNCTION public.analytics_dashboard(INTEGER) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.analytics_dashboard(INTEGER) TO service_role;
+
+-- Refresh the PostgREST schema cache after creating or adding analytics columns.
+NOTIFY pgrst, 'reload schema';
