@@ -1100,7 +1100,7 @@ async function callBrainChatCompletion({ messages, temperature = 0, modelOverrid
                 model: chatModel,
                 messages,
                 temperature,
-                provider: { sort: 'throughput' },
+                provider: { sort: 'latency' },
             });
 
             return orRes.choices?.[0]?.message?.content || orRes.choices?.[0]?.message?.reasoning || '';
@@ -1589,6 +1589,22 @@ async function icegateKeywordRescue(title) {
     };
 }
 
+// Keep short-title rewriting on the recovery path rather than making an extra
+// OpenRouter call for every short input. Many short titles are already clear.
+async function icegateKeywordRescueWithExpansion(title) {
+    const direct = await icegateKeywordRescue(title);
+    if (direct) return direct;
+
+    if (String(title || '').trim().split(/\s+/).filter(Boolean).length > 3) return null;
+    const expanded = await expandVagueTitle(title);
+    if (!expanded || expanded.toLowerCase() === String(title || '').trim().toLowerCase()) return null;
+
+    console.log(`Using expanded title for ICEGATE keyword rescue: "${expanded}"`);
+    const rescued = await icegateKeywordRescue(expanded);
+    if (rescued) rescued.productName = expanded;
+    return rescued;
+}
+
 // ── Marketing / filler words to strip before searching USITC (FREE, no LLM) ──
 const STOPWORDS = new Set([
     // marketing
@@ -1647,28 +1663,10 @@ function extractKeywords(title) {
     return keywords.length > 0 ? keywords : [cleaned.split(' ')[0] || title.substring(0, 20)];
 }
 
-const SELECTION_PROMPT = `You are a global shipping export and customs compliance expert.
-
-Your task is to rewrite product titles for international customs declarations and select the most accurate Harmonized System (HS) code from the provided list of valid tariff candidates.
-
-Convert long marketing-heavy or cluttered product titles into clear, concise customs-compliant descriptions suitable for international clearance.
-
-Follow these rules strictly:
-- Remove promotional words, emojis, symbols, excessive adjectives, and unnecessary punctuation.
-- Do not use commas, special characters, or ambiguous wording in the product title.
-- Classify the principal product by its physical identity and essential character. Ignore brand, color, audience, and marketing phrases; do not let broad terms such as "accessories" override a more specific product noun.
-- Avoid generic terms such as beverage, parts, accessories, item, or goods when a more precise product type is known.
-- Include the brand name, exact product type, quantity or pack size, material or composition when relevant, and intended function or use only when supported by the supplied product information. Never invent missing details.
-
-CRITICAL INSTRUCTION: You MUST select the HS Code EXACTLY as it appears in the provided "Valid USITC Candidates" list. Copy the code character-for-character. Do NOT invent, modify, guess, or use an HS code from your internal memory. If no perfect match exists, pick the closest matching code FROM THE LIST.
-
-Output format strictly:
-
-product name: [Refined customs compliant product title]
-HS Code: [Code copied EXACTLY from the candidates list]
-article description: [Official article description copied EXACTLY from the candidates list]
-
-Do not provide explanations or extra commentary. Return only the formatted result.`;
+const SELECTION_PROMPT = `You are a customs classification expert. Identify the actual product and choose the closest matching official tariff candidate. Ignore brand, color, audience, and marketing words; do not let a broad word such as "accessories" override the product type. Never invent a code or description: copy both exactly from the candidates. Clean the product name and include only details present in the input. Return only these three lines, with no explanation:
+product name: [short customs product name]
+HS Code: [exact candidate code]
+article description: [exact candidate description]`;
 
 async function searchTariffs(keyword) {
     if (!ENABLE_USITC) return [];
@@ -2562,18 +2560,9 @@ app.post('/api/classify', async (req, res) => {
         let targetHeadings = [];
         let allowedChapters = null;
         let curatedFallback = [];
+        let keywordBootstrap = null;
+        let allCandidates = [];
         // identifiedCategory is hoisted to the handler scope above.
-
-        // Short titles: expand into a customs-ready description before matching
-        const wordCount = productTitle.trim().split(/\s+/).filter(Boolean).length;
-        if (wordCount <= 3) {
-            const expanded = await expandVagueTitle(productTitle);
-            if (expanded && expanded.toLowerCase() !== productTitle.trim().toLowerCase()) {
-                console.log(`Expanded vague title "${productTitle}" → "${expanded}"`);
-                productTitle = expanded;
-                productName = cleanCustomsTitle(expanded);
-            }
-        }
 
         // Fast-path: Check instantaneous commercial HTS taxonomy (0ms)
         const matchedTaxonomy = matchProductTaxonomy(productTitle);
@@ -2584,6 +2573,16 @@ app.post('/api/classify', async (req, res) => {
             curatedFallback = matchedTaxonomy.fallbackCandidates;
             identifiedCategory = matchedTaxonomy.category;
             productName = cleanCustomsTitle(productTitle);
+        } else if (productTitle.trim().split(/\s+/).filter(Boolean).length <= 3
+            && (keywordBootstrap = await icegateKeywordRescueWithExpansion(productTitle))) {
+            // Short product names often already contain the article noun. Try
+            // tariff-description lookup before spending time on an AI heading call.
+            targetHeadings = [String(keywordBootstrap.hsCode).replace(/\D/g, '').substring(0, 4)];
+            allowedChapters = new Set([targetHeadings[0].substring(0, 2)]);
+            allCandidates = keywordBootstrap.candidates?.length
+                ? keywordBootstrap.candidates
+                : [keywordBootstrap];
+            productName = keywordBootstrap.productName || cleanCustomsTitle(productTitle);
         } else {
             // Dynamic path: AI heading and category extractor (with in-memory cache)
             console.log('Step 1: Extracting target headings via AI extractor...');
@@ -2604,10 +2603,9 @@ app.post('/api/classify', async (req, res) => {
 
         // ── Step 2: Fetch ICEGATE Tariffs Targeted by Heading in Parallel (Fast & Accurate) ──
         console.log(`Step 2: Fetching targeted ICEGATE Tariffs for headings: [${targetHeadings.join(', ')}]...`);
-        let allCandidates = [];
 
         // Search ICEGATE for targeted 4-digit headings in parallel (blazing fast)
-        if (targetHeadings.length > 0) {
+        if (targetHeadings.length > 0 && !keywordBootstrap) {
             const headingPromises = targetHeadings.slice(0, 4).map(h => searchIcegateByHeading(h));
             const results = await Promise.all(headingPromises);
             for (const list of results) {
@@ -2616,7 +2614,7 @@ app.post('/api/classify', async (req, res) => {
         }
 
         // If USITC is explicitly enabled, also query USITC
-        if (ENABLE_USITC && targetHeadings.length > 0) {
+        if (ENABLE_USITC && targetHeadings.length > 0 && !keywordBootstrap) {
             const usitcPromises = targetHeadings.slice(0, 4).map(h => searchTariffs(h));
             const usitcResults = await Promise.all(usitcPromises);
             for (const list of usitcResults) {
@@ -2744,11 +2742,11 @@ app.post('/api/classify', async (req, res) => {
             : null;
         if (!matchedTaxonomy && bestCandidateSimilarity !== null
             && bestCandidateSimilarity < EMBED_CANDIDATE_RELEVANCE_THRESHOLD) {
-            console.warn(`AI heading candidates poorly match product context (${bestCandidateSimilarity.toFixed(3)}); checking ICEGATE product-term results.`);
-            const rescueOptions = [
-                await icegateKeywordRescue(productTitle),
-                await aiDirectCodeRescue(productTitle)
-            ].filter(candidate => candidate?.hsCode && candidate.articleDescription);
+            console.warn(`${keywordBootstrap ? 'ICEGATE keyword candidates' : 'AI heading candidates'} poorly match product context (${bestCandidateSimilarity.toFixed(3)}); checking independent tariff matches.`);
+            const keywordRescue = keywordBootstrap ? null : await icegateKeywordRescueWithExpansion(productTitle);
+            const rescueOptions = (keywordBootstrap ? [] : [
+                keywordRescue || await aiDirectCodeRescue(productTitle)
+            ]).filter(candidate => candidate?.hsCode && candidate.articleDescription);
             let rescuedByCode = null;
             let rescueSimilarity = -1;
             for (const rescueCandidate of rescueOptions) {
@@ -2794,7 +2792,7 @@ app.post('/api/classify', async (req, res) => {
             // against ICEGATE, then pure ICEGATE keyword search. Only when every
             // path fails do we ask the user for more detail.
             console.log('No candidates from headings — trying generic rescue chain...');
-            const rescued = (await icegateKeywordRescue(productTitle)) || (await aiDirectCodeRescue(productTitle));
+            const rescued = (await icegateKeywordRescueWithExpansion(productTitle)) || (await aiDirectCodeRescue(productTitle));
             if (rescued) {
                 console.log(`Rescue chain produced: ${rescued.hsCode} — ${rescued.articleDescription}`);
                 const rescueLines = (rescued.candidates?.length ? rescued.candidates : [rescued])
@@ -2894,7 +2892,7 @@ app.post('/api/classify', async (req, res) => {
                         const selectionResponse = await openai.chat.completions.create({
                             model: OPENROUTER_MODEL,
                             temperature: 0,
-                            provider: { sort: 'throughput' },
+                            provider: { sort: 'latency' },
                             messages: [
                                 { role: 'system', content: SELECTION_PROMPT },
                                 { role: 'user', content: `Original Product Title: ${productTitle}\n\nValid Official Candidates (you MUST pick from this list):\n${candidateListText}` }
