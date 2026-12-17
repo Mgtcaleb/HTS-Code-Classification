@@ -97,7 +97,7 @@
     banner.innerHTML = `
         <div class="cookie-consent-copy" id="cookie-consent-copy">
             <strong>Your privacy matters</strong>
-            <p>Optional first-party analytics cookies use a random browser ID and help us understand visits and improve the classifier. If you accept, we also record request IP and browser details; approximate location is available only when our hosting proxy provides it. We do not sell analytics data or use it for ad retargeting. Websites cannot read your MAC address or computer name. Crawler and essential security request logs may still be recorded if you decline. <a href="/privacy.html">Privacy details</a></p>
+            <p>We use optional analytics cookies only if you accept. They save a random browser ID and help us understand site usage, IP and browser/device details. Approximate location is recorded only when our hosting proxy provides it. We do not sell this data or use it for ad retargeting. Bot and essential security logs may still be kept if you decline. <a href="/privacy.html">Privacy details</a></p>
         </div>
         <div class="cookie-consent-actions">
             <button type="button" data-cookie-choice="accepted">Accept analytics</button>
