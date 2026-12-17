@@ -31,6 +31,40 @@ const app = express();
 app.set('trust proxy', 1);
 app.use(express.json());
 
+function detectAnalyticsBot(userAgent) {
+    const ua = String(userAgent || '');
+    const knownBots = [
+        [/googlebot|google-inspectiontool/i, 'Googlebot'], [/bingbot|msnbot/i, 'Bingbot'],
+        [/duckduckbot/i, 'DuckDuckBot'], [/yandex(bot)?/i, 'YandexBot'], [/baiduspider/i, 'Baiduspider'],
+        [/facebookexternalhit|meta-externalagent/i, 'Meta crawler'], [/twitterbot/i, 'Twitterbot'],
+        [/linkedinbot/i, 'LinkedInBot'], [/slackbot/i, 'Slackbot'], [/applebot/i, 'Applebot'],
+        [/amazonbot/i, 'Amazonbot'], [/gptbot|chatgpt-user/i, 'OpenAI crawler'],
+        [/claudebot|anthropic-ai/i, 'Anthropic crawler'], [/perplexitybot/i, 'PerplexityBot'],
+        [/bytespider/i, 'Bytespider'], [/ahrefsbot/i, 'AhrefsBot'], [/semrushbot/i, 'SemrushBot'],
+        [/mj12bot/i, 'Majestic crawler'], [/dotbot/i, 'DotBot'], [/ccbot/i, 'Common Crawl'],
+        [/petalbot/i, 'PetalBot'], [/crawler|spider|\bbot\b/i, 'Other crawler'],
+        [/curl\/|wget\/|python-requests|go-http-client|postmanruntime|httpclient/i, 'Automated client']
+    ];
+    const match = knownBots.find(([pattern]) => pattern.test(ua));
+    return { isBot: Boolean(match), botName: match?.[1] || null };
+}
+
+function requestDeviceDetails(userAgent) {
+    const ua = String(userAgent || '');
+    const browserMatch = ua.match(/(Edg|Edge|OPR|Opera|Firefox|Chrome|CriOS|FxiOS|Version|Safari)\/([\d.]+)/i);
+    const browserName = browserMatch
+        ? ({ Edg: 'Edge', Edge: 'Edge', OPR: 'Opera', Opera: 'Opera', Firefox: 'Firefox', FxiOS: 'Firefox', CriOS: 'Chrome', Chrome: 'Chrome', Version: 'Safari', Safari: 'Safari' }[browserMatch[1]] || 'Other')
+        : 'Other';
+    const os = /Windows NT/i.test(ua) ? 'Windows'
+        : /Android/i.test(ua) ? 'Android'
+            : /iPhone|iPad|iPod/i.test(ua) ? 'iOS'
+                : /Mac OS X|Macintosh/i.test(ua) ? 'macOS'
+                    : /Linux/i.test(ua) ? 'Linux' : 'Other';
+    const device = /iPad|tablet/i.test(ua) ? 'tablet'
+        : /mobile|iphone|ipod|android/i.test(ua) ? 'mobile' : 'desktop';
+    return { browser: browserName, browser_version: browserMatch?.[2]?.slice(0, 40) || null, os, device };
+}
+
 const adminSessions = new Map();
 const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
@@ -59,6 +93,27 @@ app.use((req, res, next) => {
     next();
 });
 
+// Crawlers often skip analytics.js. Record their document and sitemap requests
+// on the server so they still appear in the Visits table.
+app.use((req, res, next) => {
+    const context = getAnalyticsContext(req);
+    const path = req.path || '/';
+    const leaf = path.split('/').pop() || '';
+    const pageLike = path === '/' || /\.html?$/i.test(path)
+        || (!path.startsWith('/api/') && !leaf.includes('.'))
+        || /\/sitemaps?\/|sitemap|robots\.txt/i.test(path);
+    if ((req.method === 'GET' || req.method === 'HEAD') && context.is_bot && pageLike) {
+        res.once('finish', () => {
+            saveAnalytics('visits', {
+                ...context, path: path.slice(0, 300), method: req.method,
+                referer: analyticsRefererHost(req.get('referer')),
+                status_code: res.statusCode
+            });
+        });
+    }
+    next();
+});
+
 app.use(express.static('public'));
 
 // Serve the AdSense seller declaration explicitly as well as from public/ads.txt
@@ -74,7 +129,34 @@ function getAnalyticsContext(req) {
     const country = String(req.get('cf-ipcountry') || req.get('x-country-code') || req.get('x-vercel-ip-country') || '').slice(0, 100) || null;
     const visitorId = String(req.body?.visitorId || req.get('x-analytics-visitor-id') || '').slice(0, 64) || null;
     const sessionId = String(req.body?.sessionId || req.get('x-analytics-session-id') || '').slice(0, 64) || null;
-    return { ip, country, user_agent: userAgent, visitor_id: visitorId, session_id: sessionId };
+    const detected = detectAnalyticsBot(userAgent);
+    const clientReportsAutomation = req.body?.automationDetected === true;
+    const deviceDetails = requestDeviceDetails(userAgent);
+    const coordinate = (value, minimum, maximum) => {
+        if (value == null || String(value).trim() === '') return null;
+        const number = Number(value);
+        return Number.isFinite(number) && number >= minimum && number <= maximum ? number : null;
+    };
+    return {
+        ip, country,
+        city: String(req.get('cf-ipcity') || req.get('x-vercel-ip-city') || '').slice(0, 120) || null,
+        region: String(req.get('cf-region') || req.get('x-vercel-ip-country-region') || '').slice(0, 120) || null,
+        postal_code: String(req.get('cf-postal-code') || req.get('x-vercel-ip-postal-code') || '').slice(0, 20) || null,
+        continent: String(req.get('cf-ipcontinent') || '').slice(0, 40) || null,
+        timezone: String(req.body?.timezone || req.get('cf-timezone') || '').slice(0, 100) || null,
+        latitude: coordinate(req.get('cf-iplatitude') || req.get('x-vercel-ip-latitude'), -90, 90),
+        longitude: coordinate(req.get('cf-iplongitude') || req.get('x-vercel-ip-longitude'), -180, 180),
+        user_agent: userAgent, visitor_id: visitorId, device_id: String(req.body?.deviceId || visitorId || '').slice(0, 64) || null,
+        session_id: sessionId,
+        is_bot: detected.isBot || clientReportsAutomation,
+        bot_name: detected.botName || (clientReportsAutomation ? 'Browser automation' : null),
+        device: String(req.body?.device || deviceDetails.device).slice(0, 40),
+        browser: String(req.body?.browser || deviceDetails.browser).slice(0, 80),
+        browser_version: String(req.body?.browserVersion || deviceDetails.browser_version || '').slice(0, 40) || null,
+        os: String(req.body?.os || deviceDetails.os).slice(0, 80),
+        language: String(req.body?.language || req.get('accept-language') || '').slice(0, 100) || null,
+        screen: String(req.body?.screen || '').slice(0, 40) || null
+    };
 }
 
 function saveAnalytics(table, row) {
@@ -1912,14 +1994,14 @@ app.post('/api/analytics/visit', async (req, res) => {
     const context = getAnalyticsContext(req);
     const path = analyticsPath(req.body?.path);
     if (path === '/admin' || path.startsWith('/api/')) return res.status(204).end();
+    // Bot page requests were already recorded from the original GET/HEAD.
+    if (detectAnalyticsBot(context.user_agent).isBot) return res.status(204).end();
     const { error } = await saveAnalytics('visits', {
         ...context,
         path,
         page_title: String(req.body?.pageTitle || '').slice(0, 200) || null,
         method: 'GET',
         referer: analyticsRefererHost(req.body?.referer || req.get('referer')),
-        device: String(req.body?.device || '').slice(0, 40) || null,
-        browser: String(req.body?.browser || '').slice(0, 80) || null,
         status_code: 200
     });
     if (error) return res.status(503).json({ success: false, error: 'Could not record page view' });

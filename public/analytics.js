@@ -13,13 +13,21 @@
     }
     const visitorId = makeId(localStorage, 'hts_analytics_visitor');
     const sessionId = makeId(sessionStorage, 'hts_analytics_session');
-    const context = () => ({ visitorId, sessionId });
+    const context = () => ({
+        visitorId, deviceId: visitorId, sessionId,
+        automationDetected: navigator.webdriver === true,
+        os: navigator.userAgentData?.platform || navigator.platform || '',
+        language: Array.isArray(navigator.languages) ? navigator.languages.join(',') : navigator.language || '',
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+        screen: `${screen.width}x${screen.height}`
+    });
     const device = /tablet|ipad/i.test(navigator.userAgent) ? 'tablet'
         : /mobile|iphone|android/i.test(navigator.userAgent) ? 'mobile' : 'desktop';
     const browser = /edg\//i.test(navigator.userAgent) ? 'Edge'
         : /firefox\//i.test(navigator.userAgent) ? 'Firefox'
             : /chrome\//i.test(navigator.userAgent) ? 'Chrome'
                 : /safari\//i.test(navigator.userAgent) ? 'Safari' : 'Other';
+    const browserVersion = navigator.userAgent.match(/(?:edg|edge|opr|opera|firefox|crios|chrome|version|safari)\/([\d.]+)/i)?.[1] || '';
     const send = (url, body) => fetch(url, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...context(), ...body })
@@ -32,7 +40,8 @@
         })
     };
     send('/api/analytics/visit', {
-        path: location.pathname, pageTitle: document.title, referer: document.referrer, device, browser
+        path: location.pathname, pageTitle: document.title, referer: document.referrer,
+        device, browser, browserVersion
     });
 
     document.addEventListener('click', event => {

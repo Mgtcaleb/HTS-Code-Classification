@@ -33,6 +33,7 @@
         <div id="analytics-error" class="analytics-error hidden" role="alert"></div>
         <section class="analytics-grid" aria-label="Key metrics">
             <article class="analytics-card"><div class="stat-value" id="metric-views">—</div><div class="stat-label">Page views</div><div class="metric-change">All recorded pages</div></article>
+            <article class="analytics-card"><div class="stat-value" id="metric-bots">—</div><div class="stat-label">Bot visits</div><div class="metric-change" id="metric-human-visits">— human visits</div></article>
             <article class="analytics-card"><div class="stat-value" id="metric-visitors">—</div><div class="stat-label">Unique visitors</div><div class="metric-change">Distinct browser IDs</div></article>
             <article class="analytics-card"><div class="stat-value" id="metric-sessions">—</div><div class="stat-label">Sessions</div><div class="metric-change">Browser sessions</div></article>
             <article class="analytics-card"><div class="stat-value" id="metric-bounce">—</div><div class="stat-label">Bounce rate</div><div class="metric-change">Sessions with one page view</div></article>
@@ -49,18 +50,20 @@
         <div class="analytics-rank-grid">
             <section class="rank-card"><h2>Top pages</h2><ol class="rank-list" id="rank-pages"></ol></section>
             <section class="rank-card"><h2>Countries</h2><ol class="rank-list" id="rank-countries"></ol></section>
+            <section class="rank-card"><h2>Cities</h2><ol class="rank-list" id="rank-cities"></ol></section>
             <section class="rank-card"><h2>Traffic sources</h2><ol class="rank-list" id="rank-sources"></ol></section>
             <section class="rank-card"><h2>Devices</h2><ol class="rank-list" id="rank-devices"></ol></section>
             <section class="rank-card"><h2>Browsers</h2><ol class="rank-list" id="rank-browsers"></ol></section>
+            <section class="rank-card"><h2>Bot crawlers</h2><ol class="rank-list" id="rank-bots"></ol></section>
         </div>
         <nav class="admin-tabs" aria-label="Analytics detail tables">
             <button class="admin-tab active" data-table="visits">Visits</button><button class="admin-tab" data-table="events">Events</button><button class="admin-tab" data-table="feedback">Feedback</button><button class="admin-tab" data-table="logins">Admin logins</button>
         </nav>
-        <div class="data-panel active" id="panel-visits"><div class="refresh"><button class="btn-sm" onclick="loadTable('visits')">Refresh rows</button></div><div class="table-scroll"><table id="tbl-visits"><thead><tr><th>Time</th><th>IP</th><th>Country</th><th>Path</th><th>Device</th><th>Browser</th><th>Referer</th></tr></thead><tbody></tbody></table></div></div>
-        <div class="data-panel" id="panel-events"><div class="refresh"><button class="btn-sm" onclick="loadTable('events')">Refresh rows</button></div><div class="table-scroll"><table id="tbl-events"><thead><tr><th>Time</th><th>IP</th><th>Country</th><th>Event</th><th>Category</th><th>Label</th><th>Value</th><th>Path</th></tr></thead><tbody></tbody></table></div></div>
+        <div class="data-panel active" id="panel-visits"><div class="refresh"><button class="btn-sm" onclick="loadTable('visits')">Refresh rows</button></div><div class="table-scroll"><table id="tbl-visits"><thead><tr><th>Time</th><th>Bot</th><th>Bot name</th><th>IP</th><th>Location</th><th>Device ID</th><th>Device / OS</th><th>Browser</th><th>Language / timezone</th><th>Screen</th><th>Path</th><th>Referer</th><th>Status</th></tr></thead><tbody></tbody></table></div></div>
+        <div class="data-panel" id="panel-events"><div class="refresh"><button class="btn-sm" onclick="loadTable('events')">Refresh rows</button></div><div class="table-scroll"><table id="tbl-events"><thead><tr><th>Time</th><th>Bot</th><th>Bot name</th><th>IP</th><th>Location</th><th>Device ID</th><th>Device / OS</th><th>Browser</th><th>Event</th><th>Category</th><th>Label</th><th>Value</th><th>Path</th></tr></thead><tbody></tbody></table></div></div>
         <div class="data-panel" id="panel-feedback"><div class="refresh"><button class="btn-sm" onclick="loadTable('feedback')">Refresh rows</button></div><div class="table-scroll"><table id="tbl-feedback"><thead><tr><th>Time</th><th>Rating</th><th>Country</th><th>Message</th><th>Email</th><th>Page</th></tr></thead><tbody></tbody></table></div></div>
         <div class="data-panel" id="panel-logins"><div class="refresh"><button class="btn-sm" onclick="loadTable('logins')">Refresh rows</button></div><div class="table-scroll"><table id="tbl-logins"><thead><tr><th>Time</th><th>Email</th><th>IP</th><th>Country</th><th>Success</th></tr></thead><tbody></tbody></table></div></div>
-        <p class="login-note">Analytics are first-party and stored in your Supabase project. IP address, country (when provided by the hosting proxy), device/browser, referrer, page views, and product-action events are collected. Product titles are not saved in analytics.</p>
+        <p class="login-note">Analytics store IP address and proxy-provided location, browser/device details, and a random first-party device ID. Bot detection uses request user-agent and browser automation signals. Websites cannot read a visitor’s MAC address or computer name; those are not collected. Product titles are not saved in analytics.</p>
     </main>
     <script src="/admin-dashboard.js?v=1.0"></script>
 </body>

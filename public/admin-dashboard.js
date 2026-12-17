@@ -79,6 +79,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (!response.ok || !data.success) throw new Error(data.error || 'Could not load analytics');
             const summary = data.summary || {};
             document.getElementById('metric-views').textContent = formatNumber(summary.pageViews);
+            document.getElementById('metric-bots').textContent = formatNumber(summary.botVisits);
+            document.getElementById('metric-human-visits').textContent = `${formatNumber(summary.humanVisits)} human visits`;
             document.getElementById('metric-visitors').textContent = formatNumber(summary.uniqueVisitors);
             document.getElementById('metric-sessions').textContent = formatNumber(summary.sessions);
             document.getElementById('metric-bounce').textContent = `${Number(summary.bounceRate || 0).toLocaleString(undefined, { maximumFractionDigits: 1 })}%`;
@@ -95,10 +97,12 @@ document.addEventListener('DOMContentLoaded', async () => {
             drawTrafficChart(data.series);
             renderRankList('rank-pages', data.topPages);
             renderRankList('rank-countries', data.topCountries);
+            renderRankList('rank-cities', data.topCities);
             renderRankList('rank-sources', data.topSources);
             renderRankList('rank-events', data.topEvents);
             renderRankList('rank-devices', data.devices);
             renderRankList('rank-browsers', data.browsers);
+            renderRankList('rank-bots', data.topBots);
         } catch (error) {
             showDashboardError(`${error.message}. Run supabase-analytics-dashboard.sql in Supabase, then refresh.`);
         }
@@ -113,8 +117,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (!data.data?.length) { body.innerHTML = '<tr><td colspan="20" class="empty">No records for this period yet.</td></tr>'; return; }
             body.innerHTML = data.data.map(row => {
                 let cells;
-                if (table === 'visits') cells = [formatDate(row.created_at), row.ip, row.country, row.path, row.device, row.browser, row.referer];
-                else if (table === 'events') cells = [formatDate(row.created_at), row.ip, row.country, row.event, row.category, row.label, row.value, row.path];
+                const location = [row.city, row.region, row.postal_code, row.country, row.continent].filter(Boolean).join(', ')
+                    + (row.latitude != null && row.longitude != null ? ` (${row.latitude}, ${row.longitude})` : '');
+                const device = [row.device, row.os].filter(Boolean).join(' / ');
+                const browser = [row.browser, row.browser_version].filter(Boolean).join(' ');
+                const locale = [row.language, row.timezone].filter(Boolean).join(' / ');
+                if (table === 'visits') cells = [formatDate(row.created_at), row.is_bot ? 'Bot' : 'Human', row.bot_name, row.ip, location, row.device_id, device, browser, locale, row.screen, row.path, row.referer, row.status_code];
+                else if (table === 'events') cells = [formatDate(row.created_at), row.is_bot ? 'Bot' : 'Human', row.bot_name, row.ip, location, row.device_id, device, browser, row.event, row.category, row.label, row.value, row.path];
                 else if (table === 'feedback') cells = [formatDate(row.created_at), `${row.rating ?? ''}/5`, row.country, row.message, row.email, row.page];
                 else cells = [formatDate(row.created_at), row.email, row.ip, row.country, row.success ? 'Yes' : 'No'];
                 return `<tr>${cells.map(value => `<td>${escapeHtml(value)}</td>`).join('')}</tr>`;
