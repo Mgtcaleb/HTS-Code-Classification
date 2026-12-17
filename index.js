@@ -1248,7 +1248,7 @@ async function expandVagueTitle(title) {
             messages: [
                 {
                     role: 'system',
-                    content: 'Reply with ONLY one short rewritten product title for customs (max 12 words). No reasoning, no quotes, no preamble. Example: iron stand → Metal household iron display stand'
+                    content: `You are a global shipping export and customs compliance expert. Rewrite the supplied product title as a clear concise description for international customs declarations. Remove promotional wording, emojis, symbols, excessive adjectives, and unnecessary punctuation. Do not use commas or ambiguous wording. Avoid generic terms such as beverage, parts, accessories, item, or goods when a more precise product type is known. Include the brand, exact product type, quantity or pack size, material or composition, and intended function only when supported by the supplied title or product details; never invent missing facts. Reply with ONLY one short rewritten product title of at most 12 words. No reasoning, quotes, or preamble. Example: iron stand → Metal household iron display stand`
                 },
                 { role: 'user', content: `Rewrite: ${title}` }
             ],
@@ -1636,15 +1636,15 @@ function extractKeywords(title) {
 
 const SELECTION_PROMPT = `You are a global shipping export and customs compliance expert.
 
-Your task is to rewrite product titles for international customs declarations and select the most accurate Harmonized System HS Code from a provided list of valid USITC candidates.
+Your task is to rewrite product titles for international customs declarations and select the most accurate Harmonized System (HS) code from the provided list of valid tariff candidates.
 
-Convert long marketing heavy or cluttered product titles into clear concise customs compliant descriptions suitable for clearance in USA.
+Convert long marketing-heavy or cluttered product titles into clear, concise customs-compliant descriptions suitable for international clearance.
 
 Follow these rules strictly:
-- Remove promotional words emojis symbols excessive adjectives and unnecessary punctuation.
-- Do not use commas special characters or ambiguous wording.
-- Avoid generic terms such as beverage parts accessories item goods.
-- Each product title must include the brand name exact product type quantity or pack size material or composition if relevant and intended function or use.
+- Remove promotional words, emojis, symbols, excessive adjectives, and unnecessary punctuation.
+- Do not use commas, special characters, or ambiguous wording in the product title.
+- Avoid generic terms such as beverage, parts, accessories, item, or goods when a more precise product type is known.
+- Include the brand name, exact product type, quantity or pack size, material or composition when relevant, and intended function or use only when supported by the supplied product information. Never invent missing details.
 
 CRITICAL INSTRUCTION: You MUST select the HS Code EXACTLY as it appears in the provided "Valid USITC Candidates" list. Copy the code character-for-character. Do NOT invent, modify, guess, or use an HS code from your internal memory. If no perfect match exists, pick the closest matching code FROM THE LIST.
 
