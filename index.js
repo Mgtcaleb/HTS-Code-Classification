@@ -1071,10 +1071,10 @@ function matchProductTaxonomy(title) {
  */
 // NOTE: No app-level max_tokens cap anywhere in this codebase. Generation is
 // bounded only by each model's own context window, so reasoning models are
-// never truncated mid-JSON by an arbitrary client-side limit. Runaway calls
-// are still bounded by the client timeout (45s) + SDK retries.
-async function callBrainChatCompletion({ messages, temperature = 0 }) {
-    if (hfClient) {
+// never truncated mid-JSON by an arbitrary client-side limit. Calls are
+// bounded by the configured OpenRouter request timeout.
+async function callBrainChatCompletion({ messages, temperature = 0, modelOverride = null, skipHuggingFace = false }) {
+    if (hfClient && !skipHuggingFace) {
         try {
             console.log(`Calling Hugging Face Brain (${HF_MODEL})...`);
             const hfRes = await hfClient.chat.completions.create({
@@ -1091,9 +1091,9 @@ async function callBrainChatCompletion({ messages, temperature = 0 }) {
 
     if (process.env.OPENROUTER_API_KEY && process.env.OPENROUTER_API_KEY !== 'missing_key') {
         try {
-            const chatModel = isDecisionModel(OPENROUTER_MODEL)
+            const chatModel = modelOverride || (isDecisionModel(OPENROUTER_MODEL)
                 ? (process.env.OPENROUTER_CHAT_FALLBACK_MODEL || 'openrouter/free')
-                : OPENROUTER_MODEL;
+                : OPENROUTER_MODEL);
 
             console.log(`Calling OpenRouter (${chatModel})...`);
             const orRes = await openai.chat.completions.create({
@@ -1127,10 +1127,15 @@ async function extractAiHeadings(title) {
         aiHeadingCache.delete(cacheKey);
     }
 
-    // Retry loop: a single timeout/garbled response from the free-tier model
-    // should never be the reason a product fails classification.
+    // Retry with an independent OpenRouter model if the configured model
+    // returns an unusable heading list.
+    const configuredFallback = process.env.OPENROUTER_CHAT_FALLBACK_MODEL || 'openrouter/free';
+    const headingFallbackModel = configuredFallback === OPENROUTER_MODEL ? 'openrouter/free' : configuredFallback;
     for (let attempt = 0; attempt < 2; attempt++) {
-        const result = await extractAiHeadingsOnce(title);
+        const result = await extractAiHeadingsOnce(title, attempt === 0 ? {} : {
+            modelOverride: headingFallbackModel,
+            skipHuggingFace: true
+        });
         if (result && Array.isArray(result.headings) && result.headings.length > 0) {
             aiHeadingCache.set(cacheKey, result);
             return result;
@@ -1145,7 +1150,7 @@ async function extractAiHeadings(title) {
     return fallback;
 }
 
-async function extractAiHeadingsOnce(title) {
+async function extractAiHeadingsOnce(title, { modelOverride = null, skipHuggingFace = false } = {}) {
     const cacheKey = title.trim().toLowerCase();
 
     try {
@@ -1153,11 +1158,13 @@ async function extractAiHeadingsOnce(title) {
             messages: [
                 {
                     role: 'system',
-                    content: 'You are an expert customs broker classifying goods under the Harmonized System and India ITC-HS tariff. Identify the principal physical product and its essential character first. Ignore brand names, color, gender, target audience, marketing phrases, and broad words such as "accessory" unless they change what the article actually is. Determine headings from the product type, material, construction, and function using HS classification principles; do not classify by a loosely associated word. Return a JSON object with: "refinedName" (concise accurate product type), "headings" (2-4 most likely 4-digit HS headings), and "allowedChapters" (the matching 2-digit chapters). Every heading must start with one of the allowed chapters. If the title is insufficient to identify the product, return empty arrays instead of guessing. Output JSON only, with no reasoning or prose.'
+                    content: 'Classify the exact physical product under HS / India ITC-HS. Ignore brand, color, audience, marketing, and broad words like accessory; classify the main item by its type, material, and function. Return ONLY JSON: {"refinedName":"short product type","headings":["4-digit heading"],"allowedChapters":["2-digit chapter"]}. Headings must match the product and their chapter numbers. If product identity is unclear, return empty arrays. No prose.'
                 },
                 { role: 'user', content: title }
             ],
-            temperature: 0
+            temperature: 0,
+            modelOverride,
+            skipHuggingFace
         });
 
         // Reasoning models (e.g. nemotron) may emit prose reasoning around the
@@ -2784,7 +2791,7 @@ app.post('/api/classify', async (req, res) => {
             // against ICEGATE, then pure ICEGATE keyword search. Only when every
             // path fails do we ask the user for more detail.
             console.log('No candidates from headings — trying generic rescue chain...');
-            const rescued = (await aiDirectCodeRescue(productTitle)) || (await icegateKeywordRescue(productTitle));
+            const rescued = (await icegateKeywordRescue(productTitle)) || (await aiDirectCodeRescue(productTitle));
             if (rescued) {
                 console.log(`Rescue chain produced: ${rescued.hsCode} — ${rescued.articleDescription}`);
                 topCandidates = [{
