@@ -1517,6 +1517,7 @@ async function aiDirectCodeRescue(title) {
         return {
             hsCode: String(exact.code).replace(/[^0-9]/g, ''),
             articleDescription: candidateArticleDescription(exact) || (typeof parsed.articleDescription === 'string' ? parsed.articleDescription : ''),
+            candidates: lines.filter(line => /^\d{8}$/.test(String(line.code || '').replace(/\D/g, ''))),
             productName: typeof parsed.productName === 'string' && parsed.productName.trim()
                 ? parsed.productName.trim()
                 : cleanCustomsTitle(title)
@@ -1575,12 +1576,14 @@ async function icegateKeywordRescue(title) {
 
     if (scored.size === 0) return null;
     const best = [...scored.values()].sort((a, b) => b.score - a.score)[0];
-    const officialLine = (await searchIcegateByHeading(best.code.substring(0, 4)))
+    const officialLines = await searchIcegateByHeading(best.code.substring(0, 4));
+    const officialLine = officialLines
         .find(item => String(item.code).replace(/\D/g, '') === best.code);
     console.log(`icegateKeywordRescue accepted: ${title} -> ${best.code} (${best.desc}) score=${best.score}`);
     return {
         hsCode: best.code,
         articleDescription: officialLine ? candidateArticleDescription(officialLine) : best.desc,
+        candidates: officialLines.filter(line => /^\d{8}$/.test(String(line.code || '').replace(/\D/g, ''))),
         productName: cleanCustomsTitle(title),
         gstRate: best.duty || ''
     };
@@ -2794,10 +2797,34 @@ app.post('/api/classify', async (req, res) => {
             const rescued = (await icegateKeywordRescue(productTitle)) || (await aiDirectCodeRescue(productTitle));
             if (rescued) {
                 console.log(`Rescue chain produced: ${rescued.hsCode} — ${rescued.articleDescription}`);
-                topCandidates = [{
-                    code: String(rescued.hsCode).replace(/[^0-9]/g, ''),
-                    description: rescued.articleDescription || ''
-                }];
+                const rescueLines = (rescued.candidates?.length ? rescued.candidates : [rescued])
+                    .map(candidate => ({
+                        code: String(candidate.code || candidate.hsCode || '').replace(/\D/g, ''),
+                        description: candidate.description || candidate.desc || candidate.articleDescription || '',
+                        articleDescription: candidateArticleDescription(candidate) || candidate.articleDescription || ''
+                    }))
+                    .filter(candidate => /^\d{8}$/.test(candidate.code) && candidate.articleDescription);
+                const rescueVectors = rescueLines.length > 0 && EMBED_ENABLED
+                    ? await withTimeout(embedTexts([productTitle, ...rescueLines.map(candidate => candidate.articleDescription)]), 12000, null)
+                    : null;
+                if (rescueVectors?.[0]) {
+                    const rankedRescueLines = rescueLines.map((candidate, index) => ({
+                        ...candidate,
+                        similarity: cosineSimilarity(rescueVectors[0], rescueVectors[index + 1])
+                    })).sort((a, b) => b.similarity - a.similarity);
+                    if (rankedRescueLines[0]?.similarity < EMBED_CANDIDATE_RELEVANCE_THRESHOLD) {
+                        return res.status(422).json({
+                            error: 'The tariff search results did not match this product clearly enough to return a reliable code. Add the product material and intended use, then retry.'
+                        });
+                    }
+                    topCandidates = rankedRescueLines.slice(0, 25);
+                } else if (!EMBED_ENABLED && rescueLines.length === 1) {
+                    topCandidates = rescueLines;
+                } else {
+                    return res.status(422).json({
+                        error: 'We could not verify a relevant tariff heading for this product. Add the product material and intended use, then retry.'
+                    });
+                }
                 if (rescued.productName && !identifiedCategory) {
                     productName = rescued.productName;
                 }
