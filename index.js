@@ -256,14 +256,22 @@ app.get('/sitemaps/ae/sitemap-index.xml.gz', (req, res) => {
     });
 });
 
+// OpenRouter can need more than 45s to return the first token for large
+// reasoning models. Keep one bounded attempt inside Render's request window;
+// classification already has deterministic candidate fallbacks if the model
+// remains unavailable.
+const OPENROUTER_TIMEOUT_MS = Math.min(
+  85000,
+  Math.max(45000, Number.parseInt(process.env.OPENROUTER_TIMEOUT_MS, 10) || 80000)
+);
+
 // Initialize OpenAI SDK using OpenRouter's base URL
 const openai = new OpenAI({
   baseURL: 'https://openrouter.ai/api/v1',
-  // Free-tier models are slow/rate-limited under bulk concurrency (8 workers).
-  // A short timeout + zero retries turned transient 429/timeouts into hard
-  // "needs detail" failures. Give calls room and let the SDK retry w/ backoff.
-  timeout: 45000,
-  maxRetries: 2,
+  // Avoid cancelling slow providers at 45s. One attempt also prevents SDK
+  // retries from keeping a user request open beyond Render's request limit.
+  timeout: OPENROUTER_TIMEOUT_MS,
+  maxRetries: 0,
   apiKey: process.env.OPENROUTER_API_KEY || 'missing_key',
 });
 
@@ -1088,6 +1096,7 @@ async function callBrainChatCompletion({ messages, temperature = 0 }) {
                 model: chatModel,
                 messages,
                 temperature,
+                provider: { sort: 'throughput' },
             });
 
             return orRes.choices?.[0]?.message?.content || orRes.choices?.[0]?.message?.reasoning || '';
@@ -2454,6 +2463,7 @@ app.post('/api/classify', async (req, res) => {
                         console.log(`Vision: describing listing image with ${visionModel}...`);
                         const vision = await openai.chat.completions.create({
                             model: visionModel,
+                            provider: { sort: 'throughput' },
                             messages: [
                                 {
                                     role: 'system',
@@ -2467,7 +2477,7 @@ app.post('/api/classify', async (req, res) => {
                                     ]
                                 }
                             ]
-                        }, { timeout: 45000 });
+                        }, { timeout: OPENROUTER_TIMEOUT_MS });
                         const text = vision.choices[0]?.message?.content || '';
                         console.log('Vision details:', text.slice(0, 160));
                         return text;
@@ -2799,6 +2809,7 @@ app.post('/api/classify', async (req, res) => {
                         const selectionResponse = await openai.chat.completions.create({
                             model: OPENROUTER_MODEL,
                             temperature: 0,
+                            provider: { sort: 'throughput' },
                             messages: [
                                 { role: 'system', content: SELECTION_PROMPT },
                                 { role: 'user', content: `Original Product Title: ${productTitle}\n\nValid Official Candidates (you MUST pick from this list):\n${candidateListText}` }
