@@ -125,7 +125,19 @@ app.use((req, res, next) => {
     next();
 });
 
-app.use(express.static('public'));
+app.use(express.static('public', {
+    maxAge: '1d',
+    setHeaders(res, filePath) {
+        // HTML/API responses stay uncached by the global policy above. Static
+        // files are versioned in their page URLs and can be reused by browsers
+        // and Cloudflare instead of forcing a Render origin request every time.
+        if (/\.(?:css|js|mjs|svg|png|jpe?g|webp|woff2|txt|xml)$/i.test(filePath)) {
+            res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+            res.removeHeader('Pragma');
+            res.removeHeader('Expires');
+        }
+    }
+}));
 
 // Serve the AdSense seller declaration explicitly as well as from public/ads.txt
 // so the crawler endpoint remains available if static-file routing changes.
@@ -3021,11 +3033,11 @@ app.listen(PORT, () => {
     console.log(`Send a POST request to http://localhost:${PORT}/api/classify`);
     startRenderKeepAlive();
     
-    // Warm the local embedding model in the background so the first classify
-    // doesn't pay the cold load/download. Fire-and-forget; failures just
-    // disable embeddings (status stays observable via /api/ping).
+    // Let the first page requests settle before warming the optional embedding
+    // model. A classification request can still initialize it immediately.
     if (EMBED_ENABLED) {
-        loadEmbedder().catch(() => {});
+        const warmupTimer = setTimeout(() => loadEmbedder().catch(() => {}), 30_000);
+        warmupTimer.unref();
     }
 });
 
