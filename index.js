@@ -318,6 +318,10 @@ const EMBED_LOAD_TIMEOUT_MS = parseInt(process.env.EMBED_LOAD_TIMEOUT_MS || '180
 // score 0.57–0.75, nonsense titles top out ≈0.27. 0.40 sits safely above the
 // noise floor while still catching weaker-but-real matches (≈0.45–0.55).
 const EMBED_LABEL_THRESHOLD = 0.40;
+// A heading extracted by an LLM must still be semantically consistent with
+// the official tariff hierarchy. This catches valid but unrelated tariff
+// lines (for example a shaver-parts code returned for a protective product).
+const EMBED_CANDIDATE_RELEVANCE_THRESHOLD = 0.30;
 let embedderPromise = null;
 let embedderFailed = false;
 let embedderStatus = EMBED_ENABLED ? 'loading' : 'disabled';
@@ -1149,7 +1153,7 @@ async function extractAiHeadingsOnce(title) {
             messages: [
                 {
                     role: 'system',
-                    content: 'You are an expert customs broker helping Indian exporters. Given a product title (even if short or vague), return a JSON object with:\n1. "refinedName": clean customs product description assuming the most common commercial meaning (string)\n2. "headings": array of 2-4 most likely 4-digit HS heading numbers (e.g. ["9403", "7326"])\n3. "allowedChapters": array of 2-digit HS chapters (e.g. ["94", "73"])\nFor ambiguous short titles like "iron stand", prefer metal household/furniture stands (not food).\nCRITICAL: Output the JSON object ONLY. No reasoning, no prose, no explanation before or after. Start your reply with { and end with }. Example: {"refinedName":"Manual safety razor","headings":["8212"],"allowedChapters":["82"]}'
+                    content: 'You are an expert customs broker classifying goods under the Harmonized System and India ITC-HS tariff. Identify the principal physical product and its essential character first. Ignore brand names, color, gender, target audience, marketing phrases, and broad words such as "accessory" unless they change what the article actually is. Determine headings from the product type, material, construction, and function using HS classification principles; do not classify by a loosely associated word. Return a JSON object with: "refinedName" (concise accurate product type), "headings" (2-4 most likely 4-digit HS headings), and "allowedChapters" (the matching 2-digit chapters). Every heading must start with one of the allowed chapters. If the title is insufficient to identify the product, return empty arrays instead of guessing. Output JSON only, with no reasoning or prose.'
                 },
                 { role: 'user', content: title }
             ],
@@ -1528,7 +1532,7 @@ async function icegateKeywordRescue(title) {
 
     const scored = new Map(); // code -> { code, desc, duty, uqc, score }
 
-    for (const keyword of keywords.slice(0, 3)) {
+    for (const keyword of keywords.slice(0, 5)) {
         try {
             // cth= MUST be present (empty): without it ICEGATE throws a
             // NullPointerException and keyword rescue always returns nothing.
@@ -1622,11 +1626,10 @@ function extractKeywords(title) {
     // Remove stopwords
     const meaningful = words.filter(w => !STOPWORDS.has(w));
 
-    // Take up to 3 most meaningful words (skip first word — usually the brand)
-    let keywords = meaningful;
-    if (keywords.length > 3) {
-        keywords = keywords.slice(1, 4); // skip brand, take next 3
-    }
+    // Keep leading product-type words. Dropping the first meaningful word
+    // often removed the actual item noun after a brand (e.g. "Cycling"),
+    // which made tariff keyword rescue search only audience/marketing terms.
+    let keywords = meaningful.slice(0, 5);
 
     // Deduplicate
     keywords = [...new Set(keywords)];
@@ -1643,6 +1646,7 @@ Convert long marketing-heavy or cluttered product titles into clear, concise cus
 Follow these rules strictly:
 - Remove promotional words, emojis, symbols, excessive adjectives, and unnecessary punctuation.
 - Do not use commas, special characters, or ambiguous wording in the product title.
+- Classify the principal product by its physical identity and essential character. Ignore brand, color, audience, and marketing phrases; do not let broad terms such as "accessories" override a more specific product noun.
 - Avoid generic terms such as beverage, parts, accessories, item, or goods when a more precise product type is known.
 - Include the brand name, exact product type, quantity or pack size, material or composition when relevant, and intended function or use only when supported by the supplied product information. Never invent missing details.
 
@@ -2683,7 +2687,7 @@ app.post('/api/classify', async (req, res) => {
                 // Cold model load is allowed to finish in the background (the
                 // promise is not cancelled) so later requests benefit.
                 embedSims = await withTimeout(
-                    embedTexts([productTitle, ...uniqueCandidates.map(c => c.description || c.code)]),
+                    embedTexts([productTitle, ...uniqueCandidates.map(c => candidateArticleDescription(c) || c.description || c.code)]),
                     12000,
                     null
                 );
@@ -2719,6 +2723,53 @@ app.post('/api/classify', async (req, res) => {
             description: c.description,
             articleDescription: candidateArticleDescription(c)
         }));
+
+        // Do not allow a plausible-looking 8-digit code from a wholly unrelated
+        // AI-selected heading to pass through. Compare the product against the
+        // complete official tariff hierarchy (not just the often-generic leaf
+        // such as "Other"). If it is a poor semantic match, independently
+        // search ICEGATE by product terms and accept only a matching tariff line.
+        const bestCandidateSimilarity = embedSims?.[0]
+            ? uniqueCandidates.reduce((best, _, idx) => Math.max(best, cosineSimilarity(embedSims[0], embedSims[idx + 1])), 0)
+            : null;
+        if (!matchedTaxonomy && bestCandidateSimilarity !== null
+            && bestCandidateSimilarity < EMBED_CANDIDATE_RELEVANCE_THRESHOLD) {
+            console.warn(`AI heading candidates poorly match product context (${bestCandidateSimilarity.toFixed(3)}); checking ICEGATE product-term results.`);
+            const rescueOptions = [
+                await icegateKeywordRescue(productTitle),
+                await aiDirectCodeRescue(productTitle)
+            ].filter(candidate => candidate?.hsCode && candidate.articleDescription);
+            let rescuedByCode = null;
+            let rescueSimilarity = -1;
+            for (const rescueCandidate of rescueOptions) {
+                const rescueVectors = await withTimeout(
+                    embedTexts([productTitle, rescueCandidate.articleDescription]),
+                    8000,
+                    null
+                );
+                if (rescueVectors?.[0] && rescueVectors?.[1]) {
+                    const similarity = cosineSimilarity(rescueVectors[0], rescueVectors[1]);
+                    if (similarity > rescueSimilarity) {
+                        rescueSimilarity = similarity;
+                        rescuedByCode = rescueCandidate;
+                    }
+                }
+            }
+            if (rescuedByCode?.hsCode && rescueSimilarity >= EMBED_CANDIDATE_RELEVANCE_THRESHOLD) {
+                topCandidates = [{
+                    code: String(rescuedByCode.hsCode).replace(/\D/g, ''),
+                    description: rescuedByCode.articleDescription,
+                    articleDescription: rescuedByCode.articleDescription
+                }];
+                if (rescuedByCode.productName && !identifiedCategory) productName = rescuedByCode.productName;
+                console.log(`Accepted independently retrieved tariff candidate ${rescuedByCode.hsCode} after semantic verification (${rescueSimilarity.toFixed(3)}).`);
+            } else {
+                console.warn(`Rejected unrelated tariff candidate set for "${productTitle}"; no independent tariff match passed semantic verification.`);
+                return res.status(422).json({
+                    error: 'The tariff headings retrieved did not match this product clearly enough to return a reliable code. Add the product material and intended use, then retry.'
+                });
+            }
+        }
 
         // Last-resort curated fallbacks so customers always get a useful path forward
         if (!topCandidates.length && curatedFallback.length > 0) {
