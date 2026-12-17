@@ -2893,9 +2893,36 @@ app.post('/api/teach', async (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
+
+// Render Free web services spin down after 15 minutes without inbound traffic.
+// Keep this service warm by requesting its lightweight health endpoint every
+// 10 minutes while running on Render. Render supplies the public URL for us.
+function startRenderKeepAlive() {
+    const renderUrl = process.env.RENDER_EXTERNAL_URL;
+    if (process.env.RENDER !== 'true' || !renderUrl) return;
+
+    const pingRender = async () => {
+        try {
+            const response = await fetch(`${renderUrl.replace(/\/$/, '')}/api/ping`, {
+                signal: AbortSignal.timeout(15_000)
+            });
+            if (!response.ok) {
+                console.warn(`Render keep-alive ping returned HTTP ${response.status}`);
+            }
+        } catch (error) {
+            console.warn(`Render keep-alive ping failed: ${error.message}`);
+        }
+    };
+
+    const timer = setInterval(pingRender, 10 * 60 * 1000);
+    timer.unref();
+    console.log('Render keep-alive enabled (ping every 10 minutes).');
+}
+
 app.listen(PORT, () => {
     console.log(`HS Code Classification API running on port ${PORT}`);
     console.log(`Send a POST request to http://localhost:${PORT}/api/classify`);
+    startRenderKeepAlive();
     
     // Warm the local embedding model in the background so the first classify
     // doesn't pay the cold load/download. Fire-and-forget; failures just
