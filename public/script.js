@@ -472,7 +472,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 <td class="col-refined">-</td>
                 <td class="col-desc">-</td>
                 <td class="col-itc">-</td>
-                <td class="col-itcdesc">-</td>
                 <td class="col-policy">-</td>
                 <td class="col-bcd">-</td>
                 <td class="col-status"><span class="status-badge status-pending">Pending</span></td>
@@ -585,7 +584,6 @@ document.addEventListener('DOMContentLoaded', () => {
                     row.querySelector('.col-desc').textContent = data.data.articleDescription || 'N/A';
                     if (data.data.india) {
                         row.querySelector('.col-itc').textContent = data.data.india.itcCode || 'N/A';
-                        row.querySelector('.col-itcdesc').textContent = data.data.india.itcDesc || 'N/A';
                         row.querySelector('.col-policy').textContent = data.data.india.importPolicy || 'N/A';
                         row.querySelector('.col-bcd').textContent = data.data.india.indiaDuty || 'N/A';
                     }
@@ -693,7 +691,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             await trackEvent('download', 'download', 'csv', rows.length);
 
-            let csvContent = "Original Title,Export Destination,Refined Name,Article Description,ITC-HS Code,India Description,India Import Policy,India BCD,GSTZen Validation,Status\n";
+            let csvContent = "Original Title,Export Destination,Refined Name,Article Description,ITC-HS Code,India Import Policy,India BCD,Status\n";
 
             rows.forEach(row => {
                 const cols = Array.from(row.querySelectorAll('td:not(.col-actions)')).map(td => {
