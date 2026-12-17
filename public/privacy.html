@@ -54,14 +54,17 @@
                     When you use the classifier, product titles, ASINs, and links you enter are sent to our classification API and, where applicable, to Amazon.in scraping to resolve product titles. Product titles are not included in the analytics records described below.
                 </p>
                 <p style="font-size: 1rem; line-height: 1.6; margin-bottom: 1.5rem;">
-                    We also collect first-party usage analytics, including page views, interaction and classification outcomes, IP address, country and coarse location when supplied by our hosting proxy, browser/device type and version, operating system, language, time zone, screen resolution, and referring website host. A random browser identifier and session identifier help us count unique visitors and sessions. We use request user-agent strings and browser automation signals to label likely bot traffic. Bot detection can be imperfect. Websites cannot read a visitor's MAC address or computer name, and we do not collect them. Product titles and full referrer URLs are not stored in analytics. Analytics are stored in our Supabase project and used to understand site performance and improve the service.
+                    Optional browser analytics run only after you choose “Accept analytics.” They record page views, interaction and classification outcomes, IP address, browser/device type and version, operating system, language, time zone, screen resolution, and the referring website host. Country and approximate location are recorded only when supplied by our hosting proxy. The first-party cookie <code>hts_analytics_device</code> holds a random browser ID for up to 180 days; <code>hts_analytics_session</code> holds a random session ID for 30 minutes. The <code>hts_analytics_consent</code> cookie remembers your choice for 180 days. Choose “Decline analytics” to stop optional browser analytics and remove the analytics ID cookies; you can change your choice using Privacy settings at the bottom of any page. Declining does not delete analytics collected before your choice changed.
+                </p>
+                <p style="font-size: 1rem; line-height: 1.6; margin-bottom: 1.5rem;">
+                    We also keep limited server-side request records to monitor crawler activity and protect the service. These records can include the IP address, user-agent, requested path, and response status, and may be recorded when you decline analytics because crawlers do not use the site's consent controls. Admin sign-in attempts are recorded for security. Bot labels are estimates based on request signals and can be wrong. Websites cannot read a visitor's MAC address or computer name, and we do not collect them. We do not sell analytics data or use it for ad retargeting. Access to stored analytics is restricted to the authenticated admin console.
                 </p>
                 <p style="font-size: 1rem; line-height: 1.6; margin-bottom: 1.5rem;">
                     If you submit feedback, your rating, message, and any email address you choose to provide are stored with the page and request metadata. Admin sign-in attempts record the admin email, outcome, IP address, and country when available for security and audit purposes.
                 </p>
                 <h2 style="font-size: 1.2rem; margin-top: 1.5rem;">Use of Data</h2>
                 <p style="font-size: 1rem; line-height: 1.6; margin-bottom: 1.5rem;">
-                    Data is used solely to: (1) return ITC-HS classification results, (2) show India import duty, policy, and BCD, and (3) improve classification accuracy. We do not sell your data to third parties.
+                    We use submitted product information to return ITC-HS classification results and duty information. Optional analytics, when accepted, help us understand site use and improve the service; server request records help monitor crawler activity and protect service security. We do not sell your personal data or use analytics for ad retargeting.
                 </p>
                 <h2 style="font-size: 1.2rem; margin-top: 1.5rem;">Contact Us</h2>
                 <p style="font-size: 1rem; line-height: 1.6; margin-bottom: 1.5rem;">
@@ -83,6 +86,6 @@
             <a href="contact.html" class="footer-link">Contact</a>
         </nav>
     </footer>
-    <script src="analytics.js?v=1.0"></script>
+    <script src="analytics.js?v=2.0"></script>
 </body>
 </html>

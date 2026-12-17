@@ -74,6 +74,17 @@ function getAdminSessionId(req) {
     return sidCookie ? decodeURIComponent(sidCookie.slice('hts_sid='.length)) : null;
 }
 
+function getRequestCookie(req, name) {
+    const value = (req.headers.cookie || '').split(';').map(part => part.trim())
+        .find(part => part.startsWith(`${name}=`))?.slice(name.length + 1);
+    if (!value) return '';
+    try { return decodeURIComponent(value); } catch { return value; }
+}
+
+function hasAnalyticsConsent(req) {
+    return getRequestCookie(req, 'hts_analytics_consent') === 'accepted';
+}
+
 function requireAdmin(req, res, next) {
     const sid = getAdminSessionId(req);
     const session = sid && adminSessions.get(sid);
@@ -127,8 +138,8 @@ function getAnalyticsContext(req) {
     const ip = String(req.ip || forwarded || '').replace(/^::ffff:/, '').slice(0, 45) || null;
     const userAgent = String(req.get('user-agent') || '').slice(0, 500) || null;
     const country = String(req.get('cf-ipcountry') || req.get('x-country-code') || req.get('x-vercel-ip-country') || '').slice(0, 100) || null;
-    const visitorId = String(req.body?.visitorId || req.get('x-analytics-visitor-id') || '').slice(0, 64) || null;
-    const sessionId = String(req.body?.sessionId || req.get('x-analytics-session-id') || '').slice(0, 64) || null;
+    const visitorId = String(req.body?.visitorId || req.get('x-analytics-visitor-id') || getRequestCookie(req, 'hts_analytics_device') || '').slice(0, 64) || null;
+    const sessionId = String(req.body?.sessionId || req.get('x-analytics-session-id') || getRequestCookie(req, 'hts_analytics_session') || '').slice(0, 64) || null;
     const detected = detectAnalyticsBot(userAgent);
     const clientReportsAutomation = req.body?.automationDetected === true;
     const deviceDetails = requestDeviceDetails(userAgent);
@@ -146,7 +157,8 @@ function getAnalyticsContext(req) {
         timezone: String(req.body?.timezone || req.get('cf-timezone') || '').slice(0, 100) || null,
         latitude: coordinate(req.get('cf-iplatitude') || req.get('x-vercel-ip-latitude'), -90, 90),
         longitude: coordinate(req.get('cf-iplongitude') || req.get('x-vercel-ip-longitude'), -180, 180),
-        user_agent: userAgent, visitor_id: visitorId, device_id: String(req.body?.deviceId || visitorId || '').slice(0, 64) || null,
+        user_agent: userAgent, visitor_id: visitorId,
+        device_id: String(req.body?.deviceId || getRequestCookie(req, 'hts_analytics_device') || visitorId || '').slice(0, 64) || null,
         session_id: sessionId,
         is_bot: detected.isBot || clientReportsAutomation,
         bot_name: detected.botName || (clientReportsAutomation ? 'Browser automation' : null),
@@ -181,7 +193,8 @@ function recordAdminLogin(req, email, success) {
 // Capture server-side outcomes for important API actions even if client-side
 // JavaScript is interrupted. Product text and request bodies are never stored.
 app.use((req, res, next) => {
-    if (req.method !== 'POST' || !['/api/classify', '/api/scrape-amazon'].includes(req.path)) return next();
+    if (req.method !== 'POST' || !['/api/classify', '/api/scrape-amazon'].includes(req.path)
+        || !hasAnalyticsConsent(req)) return next();
     const startedAt = Date.now();
     res.once('finish', () => {
         const durationMs = Date.now() - startedAt;
@@ -1990,6 +2003,7 @@ function analyticsRefererHost(value) {
 }
 
 app.post('/api/analytics/visit', async (req, res) => {
+    if (!hasAnalyticsConsent(req)) return res.status(204).end();
     if (!adminSupabase) return res.status(503).json({ success: false, error: 'Analytics storage is not configured' });
     const context = getAnalyticsContext(req);
     const path = analyticsPath(req.body?.path);
@@ -2009,6 +2023,7 @@ app.post('/api/analytics/visit', async (req, res) => {
 });
 
 app.post('/api/analytics/event', async (req, res) => {
+    if (!hasAnalyticsConsent(req)) return res.status(204).end();
     if (!adminSupabase) return res.status(503).json({ success: false, error: 'Analytics storage is not configured' });
     const event = String(req.body?.event || '').trim().slice(0, 100);
     if (!/^[a-z0-9_.:-]+$/i.test(event)) return res.status(400).json({ success: false, error: 'Invalid event name' });
@@ -2035,7 +2050,7 @@ app.post('/api/feedback', async (req, res) => {
     }
     const email = String(req.body?.email || '').trim().slice(0, 255);
     const { error } = await saveAnalytics('feedback', {
-        ...getAnalyticsContext(req),
+        ...(hasAnalyticsConsent(req) ? getAnalyticsContext(req) : {}),
         rating,
         message,
         email: email || null,
