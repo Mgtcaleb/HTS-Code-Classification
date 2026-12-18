@@ -216,16 +216,36 @@ document.addEventListener('DOMContentLoaded', () => {
     inputTabs.forEach(tab => {
         tab.addEventListener('click', () => {
             const method = tab.dataset.method;
-            
-            inputTabs.forEach(t => t.classList.remove('active'));
-            inputPanels.forEach(p => p.classList.remove('active'));
-            
-            tab.classList.add('active');
-            document.querySelector(`.input-method-panel[data-method="${method}"]`).classList.add('active');
+            inputTabs.forEach(t => {
+                const selected = t === tab;
+                t.classList.toggle('active', selected);
+                t.setAttribute('aria-selected', String(selected));
+                t.tabIndex = selected ? 0 : -1;
+            });
+            inputPanels.forEach(panel => {
+                const active = panel.dataset.method === method;
+                panel.classList.toggle('active', active);
+                panel.hidden = !active;
+            });
+
             // A required-but-hidden textarea blocks submission silently
             // ("invalid form control not focusable"), making Classify look
             // dead on the CSV tab. Require it only while Paste is showing.
             textarea.required = method === 'textarea';
+        });
+
+        tab.addEventListener('keydown', event => {
+            const tabs = Array.from(inputTabs);
+            const currentIndex = tabs.indexOf(tab);
+            let nextIndex = currentIndex;
+            if (event.key === 'ArrowRight' || event.key === 'ArrowDown') nextIndex = (currentIndex + 1) % tabs.length;
+            else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+            else if (event.key === 'Home') nextIndex = 0;
+            else if (event.key === 'End') nextIndex = tabs.length - 1;
+            else return;
+            event.preventDefault();
+            tabs[nextIndex].focus();
+            tabs[nextIndex].click();
         });
     });
 

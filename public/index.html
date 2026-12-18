@@ -168,15 +168,15 @@
                     <div class="form-control-group">
                         <label for="product-titles" class="form-label">Product titles, ASINs, or links</label>
                         <div class="input-methods">
-                            <div class="input-method-tabs" role="tablist">
-                                <button type="button" class="input-tab active" data-method="textarea">Paste Text</button>
-                                <button type="button" class="input-tab" data-method="csv">Upload CSV · XLSX</button>
+                            <div class="input-method-tabs" role="tablist" aria-label="Product input method">
+                                <button type="button" class="input-tab active" id="input-tab-text" role="tab" aria-selected="true" aria-controls="input-panel-text" tabindex="0" data-method="textarea">Paste Text</button>
+                                <button type="button" class="input-tab" id="input-tab-csv" role="tab" aria-selected="false" aria-controls="input-panel-csv" tabindex="-1" data-method="csv">Upload CSV · XLSX</button>
                             </div>
-                            <div class="input-method-panel active" data-method="textarea">
+                            <div class="input-method-panel active" id="input-panel-text" role="tabpanel" aria-labelledby="input-tab-text" tabindex="0" data-method="textarea">
                                 <textarea id="product-titles" class="form-textarea" name="product-titles" required aria-label="Product titles, ASINs, or links"></textarea>
                                 <p class="textarea-hint">Enter one item per line — product titles, Amazon ASINs or product links.</p>
                             </div>
-                            <div class="input-method-panel" data-method="csv">
+                            <div class="input-method-panel" id="input-panel-csv" role="tabpanel" aria-labelledby="input-tab-csv" tabindex="0" data-method="csv" hidden>
                                 <div class="csv-upload-area" id="csv-upload-area">
                                     <span class="upload-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg></span>
                                     <p class="csv-upload-text">Drag &amp; drop a CSV or XLSX file here, or click to browse</p>
