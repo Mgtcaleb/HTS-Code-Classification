@@ -4,6 +4,7 @@ const express = require('express');
 const bcrypt = require('bcrypt');
 const crypto = require('crypto');
 const zlib = require('zlib');
+const LOCAL_ICEGATE_TARIFFS = require('./data/icegate-full.json');
 const { pageFor, resolveListing, listingHelp, extractAsin } = require('./product-input');
 const { createClient } = require('@supabase/supabase-js');
 
@@ -445,6 +446,24 @@ async function searchIcegateByHeading(heading) {
     const h4 = String(heading).replace(/\./g, '').substring(0, 4);
     if (icegateHeadingCache.has(h4)) {
         return icegateHeadingCache.get(h4);
+    }
+
+    // Prefer the committed ICEGATE snapshot so classification keeps working
+    // when the public ICEGATE service is unavailable.
+    if (Object.prototype.hasOwnProperty.call(LOCAL_ICEGATE_TARIFFS, h4)) {
+        const candidates = (LOCAL_ICEGATE_TARIFFS[h4] || [])
+            .filter(item => /^\d{8}$/.test(String(item.code || '').replace(/\D/g, '')) && item.desc)
+            .map(item => ({
+                code: String(item.code).replace(/\D/g, ''),
+                desc: item.desc,
+                description: item.desc,
+                articleDescription: item.articleDescription || item.desc,
+                policy: item.policy || 'Free',
+                duty: item.duty || 'N/A',
+                uqc: item.uqc || ''
+            }));
+        icegateHeadingCache.set(h4, candidates);
+        return candidates;
     }
 
     try {
@@ -1539,15 +1558,27 @@ async function icegateKeywordRescue(title) {
     if (!keywords || keywords.length === 0) return null;
 
     const scored = new Map(); // code -> { code, desc, duty, uqc, score }
+    const localRows = Object.values(LOCAL_ICEGATE_TARIFFS).flat();
 
     for (const keyword of keywords.slice(0, 5)) {
         try {
-            // cth= MUST be present (empty): without it ICEGATE throws a
-            // NullPointerException and keyword rescue always returns nothing.
-            const url = `https://www.icegate.gov.in/Webappl/Desc_details_itchs?cth=&item_desc=${encodeURIComponent(keyword)}`;
-            const data = await fetchIcegateJson(url, 8000);
-            if (!data) continue;
-            const items = data.rsAllCth || [];
+            let items = localRows
+                .filter(item => String(item.desc || '').toLowerCase().includes(keyword.toLowerCase()))
+                .map(item => ({
+                    itc_code: item.code,
+                    itc_desc: item.desc,
+                    itchs_policy: item.policy,
+                    rta: Number.isFinite(Number.parseFloat(item.duty)) ? Number.parseFloat(item.duty) : null,
+                    uqc: item.uqc
+                }));
+            if (items.length === 0) {
+                // cth= MUST be present (empty): without it ICEGATE throws a
+                // NullPointerException and keyword rescue always returns nothing.
+                const url = `https://www.icegate.gov.in/Webappl/Desc_details_itchs?cth=&item_desc=${encodeURIComponent(keyword)}`;
+                const data = await fetchIcegateJson(url, 8000);
+                if (!data) continue;
+                items = data.rsAllCth || [];
+            }
             const norm = filterIcegateCandidates(items.map(i => ({
                 code: i.itc_code,
                 desc: i.itc_desc,
@@ -1878,9 +1909,19 @@ async function getIndiaData(hsCode, productTitle = '') {
         const cleanHs = (hsCode || '').replace(/\./g, '').trim();
         if (!cleanHs) return null;
 
-        const data = await fetchIcegateJson(`https://www.icegate.gov.in/Webappl/Desc_details_itchs?cth=${cleanHs}&item_desc=`);
-        if (!data) return null;
-        let items = data.rsAllCth || [];
+        let items = (LOCAL_ICEGATE_TARIFFS[cleanHs.substring(0, 4)] || [])
+            .map(item => ({
+                itc_code: String(item.code || '').replace(/\D/g, ''),
+                itc_desc: item.desc || '',
+                itchs_policy: item.policy || '',
+                rta: String(item.duty || '').match(/[\d.]+/)?.[0] ?? null,
+                uqc: item.uqc || ''
+            }));
+        if (items.length === 0) {
+            const data = await fetchIcegateJson(`https://www.icegate.gov.in/Webappl/Desc_details_itchs?cth=${cleanHs}&item_desc=`);
+            if (!data) return null;
+            items = data.rsAllCth || [];
+        }
         if (items.length === 0) return null;
 
         // Strict protection against vegetable hallucinations (e.g. Terragon) for non-food items
