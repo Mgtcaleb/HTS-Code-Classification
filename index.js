@@ -5,6 +5,19 @@ const bcrypt = require('bcrypt');
 const crypto = require('crypto');
 const zlib = require('zlib');
 const LOCAL_ICEGATE_TARIFFS = require('./data/icegate-full.json');
+const LOCAL_HSN_DESCRIPTIONS = require('./data/india-hsn-master-8digit.json');
+const LOCAL_HSN_BY_HEADING = Object.entries(LOCAL_HSN_DESCRIPTIONS).reduce((byHeading, [code, desc]) => {
+    const heading = code.substring(0, 4);
+    (byHeading[heading] ||= []).push({ code, desc });
+    return byHeading;
+}, {});
+const LOCAL_ICEGATE_BY_CODE = new Map(Object.values(LOCAL_ICEGATE_TARIFFS).flat().map(item => [item.code, item]));
+const LOCAL_CLASSIFICATION_ROWS = Object.entries(LOCAL_HSN_DESCRIPTIONS).map(([code, desc]) => {
+    const tariff = LOCAL_ICEGATE_BY_CODE.get(code) || {};
+    return { code, desc, policy: tariff.policy || 'N/A', duty: tariff.duty || 'N/A', uqc: tariff.uqc || '' };
+}).concat([...LOCAL_ICEGATE_BY_CODE.entries()]
+    .filter(([code]) => !Object.prototype.hasOwnProperty.call(LOCAL_HSN_DESCRIPTIONS, code))
+    .map(([, item]) => item));
 const { pageFor, resolveListing, listingHelp, extractAsin } = require('./product-input');
 const { createClient } = require('@supabase/supabase-js');
 
@@ -450,18 +463,33 @@ async function searchIcegateByHeading(heading) {
 
     // Prefer the committed ICEGATE snapshot so classification keeps working
     // when the public ICEGATE service is unavailable.
-    if (Object.prototype.hasOwnProperty.call(LOCAL_ICEGATE_TARIFFS, h4)) {
-        const candidates = (LOCAL_ICEGATE_TARIFFS[h4] || [])
+    if (Object.prototype.hasOwnProperty.call(LOCAL_ICEGATE_TARIFFS, h4)
+        || Object.prototype.hasOwnProperty.call(LOCAL_HSN_BY_HEADING, h4)) {
+        const icegateRows = (LOCAL_ICEGATE_TARIFFS[h4] || [])
             .filter(item => /^\d{8}$/.test(String(item.code || '').replace(/\D/g, '')) && item.desc)
             .map(item => ({
                 code: String(item.code).replace(/\D/g, ''),
                 desc: item.desc,
                 description: item.desc,
-                articleDescription: item.articleDescription || item.desc,
+                articleDescription: LOCAL_HSN_DESCRIPTIONS[String(item.code).replace(/\D/g, '')]
+                    || item.articleDescription || item.desc,
                 policy: item.policy || 'Free',
                 duty: item.duty || 'N/A',
                 uqc: item.uqc || ''
             }));
+        const knownCodes = new Set(icegateRows.map(item => item.code));
+        const hsnOnlyRows = (LOCAL_HSN_BY_HEADING[h4] || [])
+            .filter(item => !knownCodes.has(item.code))
+            .map(item => ({
+                code: item.code,
+                desc: item.desc,
+                description: item.desc,
+                articleDescription: item.desc,
+                policy: 'N/A',
+                duty: 'N/A',
+                uqc: ''
+            }));
+        const candidates = [...icegateRows, ...hsnOnlyRows];
         icegateHeadingCache.set(h4, candidates);
         return candidates;
     }
@@ -1558,7 +1586,7 @@ async function icegateKeywordRescue(title) {
     if (!keywords || keywords.length === 0) return null;
 
     const scored = new Map(); // code -> { code, desc, duty, uqc, score }
-    const localRows = Object.values(LOCAL_ICEGATE_TARIFFS).flat();
+    const localRows = LOCAL_CLASSIFICATION_ROWS;
 
     for (const keyword of keywords.slice(0, 5)) {
         try {
@@ -1909,14 +1937,13 @@ async function getIndiaData(hsCode, productTitle = '') {
         const cleanHs = (hsCode || '').replace(/\./g, '').trim();
         if (!cleanHs) return null;
 
-        let items = (LOCAL_ICEGATE_TARIFFS[cleanHs.substring(0, 4)] || [])
-            .map(item => ({
-                itc_code: String(item.code || '').replace(/\D/g, ''),
-                itc_desc: item.desc || '',
-                itchs_policy: item.policy || '',
-                rta: String(item.duty || '').match(/[\d.]+/)?.[0] ?? null,
-                uqc: item.uqc || ''
-            }));
+        let items = (await searchIcegateByHeading(cleanHs.substring(0, 4))).map(item => ({
+            itc_code: String(item.code || '').replace(/\D/g, ''),
+            itc_desc: item.articleDescription || item.desc || '',
+            itchs_policy: item.policy || '',
+            rta: String(item.duty || '').match(/[\d.]+/)?.[0] ?? null,
+            uqc: item.uqc || ''
+        }));
         if (items.length === 0) {
             const data = await fetchIcegateJson(`https://www.icegate.gov.in/Webappl/Desc_details_itchs?cth=${cleanHs}&item_desc=`);
             if (!data) return null;
