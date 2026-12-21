@@ -546,12 +546,22 @@ document.addEventListener('DOMContentLoaded', () => {
 
             let requestWasAborted = false;
             try {
-                let response = await fetch('/api/classify', {
+                const classifyRequest = () => fetch('/api/classify', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ productTitle: workingItems[i], ...analyticsContext() }),
                     signal: activeRunController.signal
                 });
+                let response = await classifyRequest();
+
+                // Render can briefly return an HTML gateway error while its
+                // instance is waking or deploying. Retry transient gateway
+                // responses so local tariff matches can finish normally.
+                for (let attempt = 0; [502, 503, 504].includes(response.status) && attempt < 2; attempt++) {
+                    statusCell.innerHTML = `<span class="status-badge status-processing">Server waking — retrying ${attempt + 1}/2...</span>`;
+                    await new Promise(resolve => setTimeout(resolve, attempt === 0 ? 2500 : 5000));
+                    response = await classifyRequest();
+                }
 
                 // Transient bulk failures (free-tier 429/timeout during heading
                 // extraction) surface as 422 "needs detail". Retry once — the
@@ -578,7 +588,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     data = JSON.parse(text);
                 } catch {
                     if (!response.ok) {
-                        throw new Error(`Server status ${response.status}. Service temporarily starting or redeploying. Please retry.`);
+                        throw new Error(`Temporary gateway error ${response.status}. The server may be waking or deploying; please retry shortly.`);
                     } else {
                         throw new Error('Invalid JSON response from server.');
                     }
