@@ -926,7 +926,7 @@ const HTS_TAXONOMY_RULES = [
     },
     {
         category: "Herbal / Ayurvedic Medicines",
-        pattern: /\b(herbal\s*medicine|ayurvedic\s*medicine|herbal\s*supplement|ayurvedic\s*supplement|herbal\s*formulation|ayurvedic\s*formulation|herbal\s*remedy|ayurvedic\s*remedy)\b/i,
+        pattern: /(?=.*\b(?:herbal|ayurvedic)\b)(?=.*\b(?:medicine|medicament|remedy|formulation|treatment|cough|sore\s+throat|pain|arthritis|therapeutic|prophylactic)\b)/i,
         headings: ["3004"],
         allowedChapters: ["30"],
         keywords: ["medicaments ayurvedic", "herbal medicaments"],
