@@ -2,10 +2,9 @@
 User-agent: *
 Allow: /
 
-# Disallow non-public/admin routes
+# Keep API endpoints out of the crawl. Login and admin shells are crawlable so
+# search engines can read their noindex directives.
 Disallow: /api/
-Disallow: /login.html
-Disallow: /admin.html
 Disallow: /generate-favicons.html
 
 # Sitemap location
