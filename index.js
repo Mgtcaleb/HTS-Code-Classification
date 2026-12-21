@@ -2836,10 +2836,12 @@ app.post('/api/classify', async (req, res) => {
         if (!matchedTaxonomy && bestCandidateSimilarity !== null
             && bestCandidateSimilarity < EMBED_CANDIDATE_RELEVANCE_THRESHOLD) {
             console.warn(`${keywordBootstrap ? 'ICEGATE keyword candidates' : 'AI heading candidates'} poorly match product context (${bestCandidateSimilarity.toFixed(3)}); checking independent tariff matches.`);
-            const keywordRescue = keywordBootstrap ? null : await icegateKeywordRescueWithExpansion(productTitle);
-            const rescueOptions = (keywordBootstrap ? [] : [
-                keywordRescue || await aiDirectCodeRescue(productTitle)
-            ]).filter(candidate => candidate?.hsCode && candidate.articleDescription);
+            const [keywordRescue, aiRescue] = await Promise.all([
+                keywordBootstrap ? Promise.resolve(keywordBootstrap) : icegateKeywordRescueWithExpansion(productTitle),
+                aiDirectCodeRescue(productTitle)
+            ]);
+            const rescueOptions = [keywordRescue, aiRescue]
+                .filter(candidate => candidate?.hsCode && candidate.articleDescription);
             let rescuedByCode = null;
             let rescueSimilarity = -1;
             for (const rescueCandidate of rescueOptions) {
@@ -2864,6 +2866,17 @@ app.post('/api/classify', async (req, res) => {
                 }];
                 if (rescuedByCode.productName && !identifiedCategory) productName = rescuedByCode.productName;
                 console.log(`Accepted independently retrieved tariff candidate ${rescuedByCode.hsCode} after semantic verification (${rescueSimilarity.toFixed(3)}).`);
+            } else if (rescueOptions.length > 0 && rescueSimilarity < 0) {
+                // If local embedding inference timed out, still give the final
+                // classifier independently retrieved official lines to review.
+                topCandidates = rescueOptions.flatMap(candidate => candidate.candidates?.length ? candidate.candidates : [candidate])
+                    .map(candidate => ({
+                        code: String(candidate.code || candidate.hsCode || '').replace(/\D/g, ''),
+                        description: candidate.description || candidate.desc || candidate.articleDescription || '',
+                        articleDescription: candidateArticleDescription(candidate) || candidate.articleDescription || ''
+                    }))
+                    .filter(candidate => /^\d{8}$/.test(candidate.code) && candidate.articleDescription)
+                    .slice(0, 25);
             } else {
                 console.warn(`Rejected unrelated tariff candidate set for "${productTitle}"; no independent tariff match passed semantic verification.`);
                 return res.status(422).json({
@@ -2885,10 +2898,15 @@ app.post('/api/classify', async (req, res) => {
             // against ICEGATE, then pure ICEGATE keyword search. Only when every
             // path fails do we ask the user for more detail.
             console.log('No candidates from headings — trying generic rescue chain...');
-            const rescued = (await icegateKeywordRescueWithExpansion(productTitle)) || (await aiDirectCodeRescue(productTitle));
+            const [keywordRescue, aiRescue] = await Promise.all([
+                icegateKeywordRescueWithExpansion(productTitle),
+                aiDirectCodeRescue(productTitle)
+            ]);
+            const rescued = keywordRescue || aiRescue;
             if (rescued) {
                 console.log(`Rescue chain produced: ${rescued.hsCode} — ${rescued.articleDescription}`);
-                const rescueLines = (rescued.candidates?.length ? rescued.candidates : [rescued])
+                const rescueSources = [keywordRescue, aiRescue].filter(Boolean);
+                const rescueLines = rescueSources.flatMap(source => source.candidates?.length ? source.candidates : [source])
                     .map(candidate => ({
                         code: String(candidate.code || candidate.hsCode || '').replace(/\D/g, ''),
                         description: candidate.description || candidate.desc || candidate.articleDescription || '',
@@ -2909,8 +2927,10 @@ app.post('/api/classify', async (req, res) => {
                         });
                     }
                     topCandidates = rankedRescueLines.slice(0, 25);
-                } else if (!EMBED_ENABLED && rescueLines.length === 1) {
-                    topCandidates = rescueLines;
+                } else if (rescueLines.length > 0) {
+                    // Embeddings can time out during a cold start. Let the
+                    // final AI selector review verified local tariff lines.
+                    topCandidates = rescueLines.slice(0, 25);
                 } else {
                     return res.status(422).json({
                         error: 'We could not verify a reliable tariff code from this product title. If known, add its composition or active ingredients and retail form, then retry.'
