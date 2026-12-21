@@ -914,6 +914,17 @@ const HTS_TAXONOMY_RULES = [
         ]
     },
     {
+        category: "Topical Pain-Relief Preparations",
+        pattern: /(?=.*\b(?:pain|arthritis|osteoarthritis|analgesic|inflammation)\b)(?=.*\b(?:oil|balm|ointment|liniment|cream|gel|salve)\b)/i,
+        headings: ["3004"],
+        allowedChapters: ["30"],
+        keywords: ["medicaments for therapeutic uses put up for retail sale", "medicaments of ayurvedic system"],
+        fallbackCandidates: [
+            { code: "30049011", desc: "Medicaments of ayurvedic system" },
+            { code: "30049099", desc: "Other medicaments for therapeutic or prophylactic uses" }
+        ]
+    },
+    {
         category: "Herbal / Ayurvedic Medicines",
         pattern: /\b(herbal\s*medicine|ayurvedic\s*medicine|herbal\s*supplement|ayurvedic\s*supplement|herbal\s*formulation|ayurvedic\s*formulation|herbal\s*remedy|ayurvedic\s*remedy)\b/i,
         headings: ["3004"],
@@ -2842,7 +2853,7 @@ app.post('/api/classify', async (req, res) => {
             } else {
                 console.warn(`Rejected unrelated tariff candidate set for "${productTitle}"; no independent tariff match passed semantic verification.`);
                 return res.status(422).json({
-                    error: 'The tariff headings retrieved did not match this product clearly enough to return a reliable code. Add the product material and intended use, then retry.'
+                    error: 'We could not verify a reliable tariff code from this product title. If known, add its composition or active ingredients and retail form, then retry.'
                 });
             }
         }
@@ -2880,7 +2891,7 @@ app.post('/api/classify', async (req, res) => {
                     })).sort((a, b) => b.similarity - a.similarity);
                     if (rankedRescueLines[0]?.similarity < EMBED_CANDIDATE_RELEVANCE_THRESHOLD) {
                         return res.status(422).json({
-                            error: 'The tariff search results did not match this product clearly enough to return a reliable code. Add the product material and intended use, then retry.'
+                            error: 'We could not verify a reliable tariff code from this product title. If known, add its composition or active ingredients and retail form, then retry.'
                         });
                     }
                     topCandidates = rankedRescueLines.slice(0, 25);
@@ -2888,7 +2899,7 @@ app.post('/api/classify', async (req, res) => {
                     topCandidates = rescueLines;
                 } else {
                     return res.status(422).json({
-                        error: 'We could not verify a relevant tariff heading for this product. Add the product material and intended use, then retry.'
+                        error: 'We could not verify a reliable tariff code from this product title. If known, add its composition or active ingredients and retail form, then retry.'
                     });
                 }
                 if (rescued.productName && !identifiedCategory) {
@@ -2896,7 +2907,7 @@ app.post('/api/classify', async (req, res) => {
                 }
             } else {
                 return res.status(422).json({
-                    error: 'We need a little more detail to classify this accurately. Add material and intended use (for example: “iron plant stand metal floor display”), or paste the Amazon ASIN / product URL, then retry — we will fetch the title and image for you.'
+                    error: 'We could not verify a reliable tariff code from this product title. If known, add its composition or active ingredients and retail form, or paste an Amazon ASIN or product URL so we can read more listing details.'
                 });
             }
         }
