@@ -425,9 +425,9 @@ const TARIFF_YEAR = '2024';
 // ── In-memory cache for ICEGATE heading lookups (0ms for repeated headings in bulk) ──
 const icegateHeadingCache = new Map();
 
-async function fetchIcegateJson(url, timeoutMs = 5000) {
+async function fetchIcegateJson(url, timeoutMs = 5000, maxAttempts = 2) {
     let lastIssue = 'no response';
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
         try {
             const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
             const body = await response.text();
@@ -445,9 +445,9 @@ async function fetchIcegateJson(url, timeoutMs = 5000) {
         } catch (error) {
             lastIssue = error.message || 'request failed';
         }
-        if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 200));
+        if (attempt + 1 < maxAttempts) await new Promise(resolve => setTimeout(resolve, 200));
     }
-    console.warn(`ICEGate response unavailable after retry: ${lastIssue}`);
+    console.warn(`ICEGate response unavailable after ${maxAttempts} attempt(s): ${lastIssue}`);
     return null;
 }
 
@@ -1948,7 +1948,15 @@ async function getIndiaData(hsCode, productTitle = '') {
         const cleanHs = (hsCode || '').replace(/\./g, '').trim();
         if (!cleanHs) return null;
 
-        let items = (await searchIcegateByHeading(cleanHs.substring(0, 4))).map(item => ({
+        // Code selection and descriptions come from the local tariff snapshot.
+        // Only refresh BCD and import policy from ICEGATE, with local snapshot
+        // values as a bounded fallback when ICEGATE is unavailable.
+        const [localRows, liveData] = await Promise.all([
+            searchIcegateByHeading(cleanHs.substring(0, 4)),
+            fetchIcegateJson(`https://www.icegate.gov.in/Webappl/Desc_details_itchs?cth=${cleanHs}&item_desc=`, 2500, 1)
+        ]);
+        const liveItems = liveData?.rsAllCth || [];
+        let items = localRows.map(item => ({
             itc_code: String(item.code || '').replace(/\D/g, ''),
             itc_desc: item.articleDescription || item.desc || '',
             itchs_policy: item.policy || '',
@@ -1956,9 +1964,7 @@ async function getIndiaData(hsCode, productTitle = '') {
             uqc: item.uqc || ''
         }));
         if (items.length === 0) {
-            const data = await fetchIcegateJson(`https://www.icegate.gov.in/Webappl/Desc_details_itchs?cth=${cleanHs}&item_desc=`);
-            if (!data) return null;
-            items = data.rsAllCth || [];
+            items = liveItems;
         }
         if (items.length === 0) return null;
 
@@ -2011,6 +2017,12 @@ async function getIndiaData(hsCode, productTitle = '') {
 
         if (!bestMatch) return null;
 
+        const bestCode = String(bestMatch.itc_code || '').replace(/\D/g, '');
+        const liveMatch = liveItems.find(item => String(item.itc_code || '').replace(/\D/g, '') === bestCode)
+            || liveItems.find(item => cleanHs.length >= 6
+                && String(item.itc_code || '').replace(/\D/g, '').startsWith(cleanHs.substring(0, 6))
+                && String(item.itc_code || '').replace(/\D/g, '').length === 8);
+
         const officialDesc = bestMatch.itc_desc || '';
         // Meaningful category: heuristic first, MiniLM semantic fallback second.
         const meaningfulDesc = await buildIndiaDescriptionAsync(productTitle, officialDesc);
@@ -2018,8 +2030,10 @@ async function getIndiaData(hsCode, productTitle = '') {
             itcCode: bestMatch.itc_code || '',
             itcDesc: meaningfulDesc,
             itcDescOfficial: officialDesc,
-            importPolicy: bestMatch.itchs_policy || '',
-            indiaDuty: bestMatch.rta != null ? `${bestMatch.rta}%` : 'N/A',
+            importPolicy: liveMatch?.itchs_policy || bestMatch.itchs_policy || '',
+            indiaDuty: liveMatch?.rta != null && String(liveMatch.rta).trim()
+                ? (/\%$/.test(String(liveMatch.rta).trim()) ? String(liveMatch.rta).trim() : `${liveMatch.rta}%`)
+                : (bestMatch.rta != null ? `${bestMatch.rta}%` : 'N/A'),
             uqc: bestMatch.uqc || ''
         };
     } catch (e) {
