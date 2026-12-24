@@ -1109,60 +1109,6 @@ const HTS_TAXONOMY_RULES = [
             { code: "94036000", desc: "Other wooden furniture" },
             { code: "94039000", desc: "Parts of furniture" }
         ]
-    },
-    // High certainty office and retail goods. Keep these ahead of model
-    // selection: the local Indian tariff snapshot already contains their
-    // exact 8-digit lines, and generic title similarity has repeatedly chosen
-    // unrelated Chapter 96/40 entries for these products.
-    {
-        category: "Graphite and Wooden Pencils",
-        pattern: /\b(graphite|wooden|\b2b\b|\bhb(?:\s*\/\s*2)?\b|super\s+dark)\b.{0,55}\bpencils?\b/i,
-        headings: ["9609"],
-        allowedChapters: ["96"],
-        exactCode: "96091000",
-        fallbackCandidates: [{ code: "96091000", desc: LOCAL_HSN_DESCRIPTIONS["96091000"] }]
-    },
-    {
-        category: "Rubber Erasers",
-        pattern: /\b(erasers?|erasners?)\b/i,
-        negativePattern: /\b(pencils?|sharp(?:ener|ner)|eraser\s+and\s+sharpener\s+sets?)\b/i,
-        headings: ["4016"],
-        allowedChapters: ["40"],
-        exactCode: "40169200",
-        fallbackCandidates: [{ code: "40169200", desc: LOCAL_HSN_DESCRIPTIONS["40169200"] }]
-    },
-    {
-        category: "Pencil Sharpeners",
-        pattern: /\b(sharpeners?|sharpners?|pencil\s+sharpening\s+tools?)\b/i,
-        headings: ["8214"],
-        allowedChapters: ["82"],
-        exactCode: "82141010",
-        fallbackCandidates: [{ code: "82141010", desc: LOCAL_HSN_DESCRIPTIONS["82141010"] }]
-    },
-    {
-        category: "Graphite Pencils",
-        pattern: /\b(graphite\s+pencils?|wooden\s+pencils?|hb\s+pencils?|pencils?)\b/i,
-        negativePattern: /\b(sharp(?:ener|ner)|eraser|pencil\s+lead|mechanical\s+pencil|propelling\s+pencil|writing\s+kit|scholar\s+kit)\b/i,
-        headings: ["9609"],
-        allowedChapters: ["96"],
-        exactCode: "96091000",
-        fallbackCandidates: [{ code: "96091000", desc: LOCAL_HSN_DESCRIPTIONS["96091000"] }]
-    },
-    {
-        category: "Hearing Aid Parts and Accessories",
-        pattern: /\b(hearing\s+aid|hearing\s+amplifier)\b.*\b(part|replacement|hook|ear\s+hook|accessor(?:y|ies))\b/i,
-        headings: ["9021"],
-        allowedChapters: ["90"],
-        exactCode: "90219010",
-        fallbackCandidates: [{ code: "90219010", desc: LOCAL_HSN_DESCRIPTIONS["90219010"] }]
-    },
-    {
-        category: "Macaroons and Bakery Products",
-        pattern: /\b(macaroons?)\b/i,
-        headings: ["1905"],
-        allowedChapters: ["19"],
-        exactCode: "19059090",
-        fallbackCandidates: [{ code: "19059090", desc: LOCAL_HSN_DESCRIPTIONS["19059090"] }]
     }
 ];
 
@@ -1756,6 +1702,80 @@ const STOPWORDS = new Set([
     // size / quantity patterns handled separately
     'ml', 'oz', 'gm', 'kg', 'cm', 'mm', 'inch', 'ft', 'liter', 'litre',
 ]);
+
+// Build a lightweight searchable index from the complete local 8-digit tariff
+// catalogue. This is a general recovery path for failed heading extraction or
+// unavailable ICEGATE: it retrieves tariff lines using product-title terms,
+// rather than adding one-off product mappings.
+function tariffTerms(text) {
+    return new Set(String(text || '').toLowerCase().match(/[a-z]{3,}/g)?.map(word => {
+        if (word.endsWith('ies') && word.length > 4) return `${word.slice(0, -3)}y`;
+        if (word.endsWith('s') && !word.endsWith('ss') && word.length > 4) return word.slice(0, -1);
+        return word;
+    }).filter(word => !STOPWORDS.has(word)
+        && !['article', 'thereof', 'other', 'goods', 'item', 'product', 'accessory'].includes(word)));
+}
+
+const LOCAL_TARIFF_SEARCH_ROWS = (() => {
+    const rows = new Map();
+    for (const row of LOCAL_CLASSIFICATION_ROWS) {
+        const code = String(row.code || '').replace(/\D/g, '');
+        const description = row.desc || row.description || row.articleDescription || '';
+        if (/^\d{8}$/.test(code) && description && !rows.has(code)) {
+            rows.set(code, { code, description, terms: tariffTerms(description), leafTerms: tariffTerms(description.split(/[:;]/).slice(-1)[0]) });
+        }
+    }
+    const docFrequency = new Map();
+    for (const row of rows.values()) {
+        for (const term of row.terms) docFrequency.set(term, (docFrequency.get(term) || 0) + 1);
+    }
+    return { rows: [...rows.values()], docFrequency, count: rows.size };
+})();
+const LOCAL_TARIFF_VOCAB = [...LOCAL_TARIFF_SEARCH_ROWS.docFrequency.keys()];
+
+function findLocalTariffCandidates(productTitle, limit = 25) {
+    const knownTerms = LOCAL_TARIFF_SEARCH_ROWS.docFrequency;
+    const editDistanceIsOne = (left, right) => {
+        if (Math.abs(left.length - right.length) > 1) return false;
+        let i = 0;
+        let j = 0;
+        let edits = 0;
+        while (i < left.length && j < right.length) {
+            if (left[i] === right[j]) { i++; j++; continue; }
+            if (++edits > 1) return false;
+            if (left.length > right.length) i++;
+            else if (right.length > left.length) j++;
+            else { i++; j++; }
+        }
+        if (i < left.length || j < right.length) edits++;
+        return edits === 1;
+    };
+    const queryTerms = [...tariffTerms(productTitle)].map(term => {
+        if (knownTerms.has(term) || term.length < 6) return knownTerms.has(term) ? term : null;
+        const close = LOCAL_TARIFF_VOCAB.filter(candidate => candidate[0] === term[0]
+            && Math.abs(candidate.length - term.length) <= 1
+            && editDistanceIsOne(term, candidate));
+        close.sort((a, b) => knownTerms.get(a) - knownTerms.get(b));
+        return close.length === 1 || (close.length > 1 && knownTerms.get(close[0]) * 3 < knownTerms.get(close[1]))
+            ? close[0]
+            : null;
+    }).filter(Boolean);
+    const uniqueQueryTerms = [...new Set(queryTerms)];
+    if (!uniqueQueryTerms.length) return [];
+    const weights = new Map(uniqueQueryTerms.map(term => [term,
+        Math.min(5, Math.log((LOCAL_TARIFF_SEARCH_ROWS.count + 1) / (knownTerms.get(term) + 1)) + 1)
+    ]));
+    const queryWeight = [...weights.values()].reduce((sum, weight) => sum + weight, 0);
+    return LOCAL_TARIFF_SEARCH_ROWS.rows.map(row => {
+        let score = 0;
+        for (const [term, weight] of weights) {
+            if (row.terms.has(term)) score += weight * (row.leafTerms.has(term) ? 1.5 : 1);
+        }
+        return { code: row.code, description: row.description, articleDescription: row.description, score: score / queryWeight };
+    }).filter(row => row.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit);
+}
 
 /**
  * Extract 2-3 meaningful product keywords from a title — NO LLM needed.
@@ -2708,6 +2728,7 @@ app.post('/api/classify', async (req, res) => {
         let allowedChapters = null;
         let curatedFallback = [];
         let keywordBootstrap = null;
+        let localCatalogueBootstrap = false;
         let allCandidates = [];
         // identifiedCategory is hoisted to the handler scope above.
 
@@ -2720,6 +2741,14 @@ app.post('/api/classify', async (req, res) => {
             curatedFallback = matchedTaxonomy.fallbackCandidates;
             identifiedCategory = matchedTaxonomy.category;
             productName = cleanCustomsTitle(productTitle);
+        } else if ((allCandidates = findLocalTariffCandidates(productTitle, 25)).length > 0
+            && allCandidates[0].score >= 0.65) {
+            // If the title itself maps strongly to specific words in the local
+            // 8-digit descriptions, use that candidate set before asking a
+            // heading model. ICEGATE remains the duty/policy refresh source.
+            localCatalogueBootstrap = true;
+            productName = cleanCustomsTitle(productTitle);
+            console.log(`Step 1: Local tariff catalogue matched ${allCandidates.length} candidates from product-title terms.`);
         } else if (productTitle.trim().split(/\s+/).filter(Boolean).length <= 3
             && (keywordBootstrap = await icegateKeywordRescueWithExpansion(productTitle))) {
             // Short product names often already contain the article noun. Try
@@ -2752,7 +2781,7 @@ app.post('/api/classify', async (req, res) => {
         console.log(`Step 2: Fetching targeted ICEGATE Tariffs for headings: [${targetHeadings.join(', ')}]...`);
 
         // Search ICEGATE for targeted 4-digit headings in parallel (blazing fast)
-        if (targetHeadings.length > 0 && !keywordBootstrap) {
+        if (targetHeadings.length > 0 && !keywordBootstrap && !localCatalogueBootstrap) {
             const headingPromises = targetHeadings.slice(0, 4).map(h => searchIcegateByHeading(h));
             const results = await Promise.all(headingPromises);
             for (const list of results) {
@@ -2761,7 +2790,7 @@ app.post('/api/classify', async (req, res) => {
         }
 
         // If USITC is explicitly enabled, also query USITC
-        if (ENABLE_USITC && targetHeadings.length > 0 && !keywordBootstrap) {
+        if (ENABLE_USITC && targetHeadings.length > 0 && !keywordBootstrap && !localCatalogueBootstrap) {
             const usitcPromises = targetHeadings.slice(0, 4).map(h => searchTariffs(h));
             const usitcResults = await Promise.all(usitcPromises);
             for (const list of usitcResults) {
@@ -2789,7 +2818,7 @@ app.post('/api/classify', async (req, res) => {
 
         // Hard-block food/vegetable chapters and toxic keywords for non-food items (like bottles)
         // "plant stand" is furniture, not edible plants.
-        const looksLikeFood = /\b(vegetable|fruit|seed|grain|spice|food|meat|fish|coffee|tea|herb|coconut|copra|nuts?)\b/i.test(productTitle)
+        const looksLikeFood = /\b(vegetable|fruit|seed|grain|spice|food|meat|fish|coffee|tea|herb|coconut|copra|nuts?|bakery|biscuit|cookie|macaroon|sauce|ketchup|sugar|jaggery|syrup|snack|confectionery|candy|sweet|bread|noodles?|pasta|flour|condiment)\b/i.test(productTitle)
             || (/\bplants?\b/i.test(productTitle) && !/\b(stand|pot|holder|hanger|rack|hanger|planter\s+stand)\b/i.test(productTitle));
         const isNonFoodGood = !looksLikeFood;
         if (isNonFoodGood) {
@@ -2878,18 +2907,12 @@ app.post('/api/classify', async (req, res) => {
             description: c.description,
             articleDescription: candidateArticleDescription(c)
         }));
-
-        // Exact, locally verified tariff mappings must not be second-guessed
-        // by an LLM or rejected because ICEGATE is down. Keep AI selection for
-        // categories where the title does not settle the tariff line.
-        if (matchedTaxonomy?.exactCode) {
-            const exactCode = matchedTaxonomy.exactCode;
-            hsCode = exactCode;
-            articleDescription = LOCAL_HSN_DESCRIPTIONS[exactCode]
-                || matchedTaxonomy.fallbackCandidates?.find(c => c.code === exactCode)?.desc
-                || '';
-            productName = cleanCustomsTitle(productTitle);
-            console.log(`Using exact local tariff match ${exactCode} for ${matchedTaxonomy.category}.`);
+        const localCatalogueCandidates = findLocalTariffCandidates(productTitle, 25);
+        const currentCandidateCodes = new Set(topCandidates.map(candidate => candidate.code));
+        if (localCatalogueCandidates[0]?.score >= 0.45
+            && !localCatalogueCandidates.some(candidate => currentCandidateCodes.has(candidate.code))) {
+            topCandidates = localCatalogueCandidates;
+            console.log(`Replaced unrelated heading results with ${topCandidates.length} local catalogue candidates.`);
         }
 
         // Do not allow a plausible-looking 8-digit code from a wholly unrelated
@@ -2909,41 +2932,33 @@ app.post('/api/classify', async (req, res) => {
             ]);
             const rescueOptions = [keywordRescue, aiRescue]
                 .filter(candidate => candidate?.hsCode && candidate.articleDescription);
-            let rescuedByCode = null;
-            let rescueSimilarity = -1;
-            for (const rescueCandidate of rescueOptions) {
-                const rescueVectors = await withTimeout(
-                    embedTexts([productTitle, rescueCandidate.articleDescription]),
-                    8000,
-                    null
-                );
-                if (rescueVectors?.[0] && rescueVectors?.[1]) {
-                    const similarity = cosineSimilarity(rescueVectors[0], rescueVectors[1]);
-                    if (similarity > rescueSimilarity) {
-                        rescueSimilarity = similarity;
-                        rescuedByCode = rescueCandidate;
-                    }
-                }
-            }
-            if (rescuedByCode?.hsCode && rescueSimilarity >= EMBED_CANDIDATE_RELEVANCE_THRESHOLD) {
-                topCandidates = [{
-                    code: String(rescuedByCode.hsCode).replace(/\D/g, ''),
-                    description: rescuedByCode.articleDescription,
-                    articleDescription: rescuedByCode.articleDescription
-                }];
-                if (rescuedByCode.productName && !identifiedCategory) productName = rescuedByCode.productName;
-                console.log(`Accepted independently retrieved tariff candidate ${rescuedByCode.hsCode} after semantic verification (${rescueSimilarity.toFixed(3)}).`);
-            } else if (rescueOptions.length > 0 && rescueSimilarity < 0) {
-                // If local embedding inference timed out, still give the final
-                // classifier independently retrieved official lines to review.
-                topCandidates = rescueOptions.flatMap(candidate => candidate.candidates?.length ? candidate.candidates : [candidate])
-                    .map(candidate => ({
-                        code: String(candidate.code || candidate.hsCode || '').replace(/\D/g, ''),
-                        description: candidate.description || candidate.desc || candidate.articleDescription || '',
-                        articleDescription: candidateArticleDescription(candidate) || candidate.articleDescription || ''
-                    }))
-                    .filter(candidate => /^\d{8}$/.test(candidate.code) && candidate.articleDescription)
-                    .slice(0, 25);
+            const independentLines = rescueOptions.flatMap(candidate => candidate.candidates?.length ? candidate.candidates : [candidate])
+                .map(candidate => ({
+                    code: String(candidate.code || candidate.hsCode || '').replace(/\D/g, ''),
+                    description: candidate.description || candidate.desc || candidate.articleDescription || '',
+                    articleDescription: candidateArticleDescription(candidate) || candidate.articleDescription || ''
+                }))
+                .filter(candidate => /^\d{8}$/.test(candidate.code) && candidate.articleDescription);
+            const byCode = new Map([...independentLines, ...localCatalogueCandidates].map(candidate => [candidate.code, candidate]));
+            const rescueLines = [...byCode.values()];
+            const rescueVectors = rescueLines.length > 0 && EMBED_ENABLED
+                ? await withTimeout(embedTexts([productTitle, ...rescueLines.map(candidate => candidate.articleDescription)]), 12000, null)
+                : null;
+            const rankedRescueLines = rescueVectors?.[0]
+                ? rescueLines.map((candidate, index) => ({
+                    ...candidate,
+                    similarity: cosineSimilarity(rescueVectors[0], rescueVectors[index + 1])
+                })).sort((a, b) => b.similarity - a.similarity)
+                : rescueLines;
+            if (rankedRescueLines.length > 0) {
+                // Keep several catalogue candidates for the final model to
+                // compare when no single line clears the semantic threshold.
+                topCandidates = rankedRescueLines[0].similarity >= EMBED_CANDIDATE_RELEVANCE_THRESHOLD
+                    ? rankedRescueLines.slice(0, 5)
+                    : rankedRescueLines.slice(0, 25);
+                const rescuedName = rescueOptions.find(candidate => candidate.productName)?.productName;
+                if (rescuedName && !identifiedCategory) productName = rescuedName;
+                console.log(`Recovered ${topCandidates.length} local tariff candidates after poor heading relevance.`);
             } else {
                 console.warn(`Rejected unrelated tariff candidate set for "${productTitle}"; no independent tariff match passed semantic verification.`);
                 return res.status(422).json({
@@ -2959,6 +2974,12 @@ app.post('/api/classify', async (req, res) => {
                 description: c.desc || c.description || '',
                 articleDescription: candidateArticleDescription(c)
             }));
+        }
+        if (!topCandidates.length) {
+            if (localCatalogueCandidates.length > 0) {
+                topCandidates = localCatalogueCandidates;
+                console.log(`Recovered ${topCandidates.length} candidate lines from the local tariff catalogue.`);
+            }
         }
         if (!topCandidates.length) {
             // ── Generic rescue chain (no hardcoding): AI-direct guess verified
