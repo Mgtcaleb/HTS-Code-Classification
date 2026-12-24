@@ -416,7 +416,10 @@ const USITC_TOKEN = process.env.USITC_TOKEN;
 // ── HTSC / USITC Switch ──
 // Defaults to false (HTSC turned off to avoid errors and prioritize ICEGATE accuracy)
 const ENABLE_USITC = process.env.ENABLE_USITC === 'true';
-const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || 'antdigital/lingdt-decision-fast-1.0:free';
+const OPENROUTER_MODEL = process.env.OPENROUTER_MODEL || 'openai/gpt-oss-20b';
+console.log(useOpenRouter
+    ? `OpenRouter classification model configured: ${OPENROUTER_MODEL}`
+    : 'OpenRouter model selected, but OPENROUTER_API_KEY is missing.');
 const OPENROUTER_DECISIONS_URL = 'https://openrouter.ai/api/alpha/decisions';
 const USITC_LOOKUP_URL = 'https://datawebws.usitc.gov/dataweb/api/v2/tariff/currentTariffLookup';
 const USITC_DETAILS_URL = 'https://datawebws.usitc.gov/dataweb/api/v2/tariff/currentTariffDetails';
@@ -1216,7 +1219,7 @@ async function extractAiHeadingsOnce(title, { modelOverride = null, skipHuggingF
             messages: [
                 {
                     role: 'system',
-                    content: 'Classify the exact physical product under HS / India ITC-HS. Ignore brand, color, audience, marketing, and broad words like accessory; classify the main item by its type, material, and function. Return ONLY JSON: {"refinedName":"short product type","headings":["4-digit heading"],"allowedChapters":["2-digit chapter"]}. Headings must match the product and their chapter numbers. If product identity is unclear, return empty arrays. No prose.'
+                    content: 'Classify the exact physical product under HS / India ITC-HS. Identify the main article noun first; use material and function as supporting details. Ignore brand, color, audience, marketing, freebies, pack size, and broad words like accessory. Do not select a heading because it shares only an incidental material or adjective with the title. Return ONLY JSON: {"refinedName":"short product type","headings":["4-digit heading"],"allowedChapters":["2-digit chapter"]}. Headings must match the main product article and their chapter numbers. If product identity is unclear, return empty arrays. No prose.'
                 },
                 { role: 'user', content: title }
             ],
@@ -1697,6 +1700,9 @@ const STOPWORDS = new Set([
     'pack', 'pcs', 'set', 'piece', 'pieces', 'pair', 'pairs', 'unit', 'units',
     'combo', 'bundle', 'lot', 'box', 'case', 'bag',
     'free', 'bpa', 'eco', 'friendly', 'non', 'toxic', 'safe',
+    'gift', 'kids', 'kid', 'students', 'student', 'school', 'stationery', 'stationary',
+    'boys', 'girls', 'child', 'childrens', 'combination', 'ages', 'easy', 'holding', 'writing', 'comfort',
+    'fast', 'run', 'prompt', 'install', 'installation', 'replacement', 'durable', 'point', 'dark', 'triangle', 'triangular', 'shape',
     'suitable', 'ideal', 'perfect', 'great', 'good', 'nice', 'fine',
     'home', 'kitchen', 'office', 'outdoor', 'indoor', 'travel', 'daily', 'use',
     // size / quantity patterns handled separately
@@ -1708,7 +1714,10 @@ const STOPWORDS = new Set([
 // unavailable ICEGATE: it retrieves tariff lines using product-title terms,
 // rather than adding one-off product mappings.
 function tariffTerms(text) {
-    return new Set(String(text || '').toLowerCase().match(/[a-z]{3,}/g)?.map(word => {
+    const normalized = String(text || '').toLowerCase()
+        .replace(/\bdust[-\s]+free\b/g, ' ')
+        .replace(/\bgraphite\b(?=[^.!?]{0,35}\bpencils?\b)/g, ' ');
+    return new Set(normalized.match(/[a-z]{3,}/g)?.map(word => {
         if (word.endsWith('ies') && word.length > 4) return `${word.slice(0, -3)}y`;
         if (word.endsWith('s') && !word.endsWith('ss') && word.length > 4) return word.slice(0, -1);
         return word;
@@ -1807,7 +1816,7 @@ function extractKeywords(title) {
     return keywords.length > 0 ? keywords : [cleaned.split(' ')[0] || title.substring(0, 20)];
 }
 
-const SELECTION_PROMPT = `You are a customs classification expert. Identify the actual product and choose the closest matching official tariff candidate. Ignore brand, color, audience, and marketing words; do not let a broad word such as "accessories" override the product type. Never invent a code or description: copy both exactly from the candidates. Clean the product name and include only details present in the input. Return only these three lines, with no explanation:
+const SELECTION_PROMPT = `You are a customs classification expert. Identify the main article noun and function, then choose the closest matching official tariff candidate. Treat materials and adjectives as supporting evidence; ignore brand, color, audience, marketing, freebies, and pack size. A candidate must describe the product or its tariff category, not merely share a word with the title. Do not confuse a raw material, part, or accessory with a finished product. Never invent a code or description: copy both exactly from the candidates. Clean the product name and include only details present in the input. Return only these three lines, with no explanation:
 product name: [short customs product name]
 HS Code: [exact candidate code]
 article description: [exact candidate description]`;
@@ -2728,6 +2737,7 @@ app.post('/api/classify', async (req, res) => {
         let allowedChapters = null;
         let curatedFallback = [];
         let keywordBootstrap = null;
+        let localCatalogueCandidates = findLocalTariffCandidates(productTitle, 60);
         let localCatalogueBootstrap = false;
         let allCandidates = [];
         // identifiedCategory is hoisted to the handler scope above.
@@ -2741,11 +2751,12 @@ app.post('/api/classify', async (req, res) => {
             curatedFallback = matchedTaxonomy.fallbackCandidates;
             identifiedCategory = matchedTaxonomy.category;
             productName = cleanCustomsTitle(productTitle);
-        } else if ((allCandidates = findLocalTariffCandidates(productTitle, 25)).length > 0
-            && allCandidates[0].score >= 0.65) {
+        } else if (localCatalogueCandidates.length > 0
+            && localCatalogueCandidates[0].score >= 0.65) {
             // If the title itself maps strongly to specific words in the local
             // 8-digit descriptions, use that candidate set before asking a
             // heading model. ICEGATE remains the duty/policy refresh source.
+            allCandidates = localCatalogueCandidates;
             localCatalogueBootstrap = true;
             productName = cleanCustomsTitle(productTitle);
             console.log(`Step 1: Local tariff catalogue matched ${allCandidates.length} candidates from product-title terms.`);
@@ -2804,6 +2815,15 @@ app.post('/api/classify', async (req, res) => {
             const markedFallback = curatedFallback.map(c => ({ ...c, _curated: true }));
             allCandidates = allCandidates.concat(markedFallback);
         }
+        // Always include relevant local catalogue hits alongside ICEGATE and
+        // AI-heading results. Model-generated chapter restrictions must never
+        // erase independent exact-term matches from the committed tariff data.
+        if (localCatalogueCandidates.length > 0) {
+            allCandidates = allCandidates.concat(localCatalogueCandidates.map(candidate => ({
+                ...candidate,
+                _localCatalogue: true
+            })));
+        }
 
         // ── Strict Chapter Filtering: Completely Eliminate Irrelevant Categories ──
         // (e.g. Reject vegetables "07" for water bottles or drinking water!)
@@ -2811,7 +2831,7 @@ app.post('/api/classify', async (req, res) => {
             const preFilterCount = allCandidates.length;
             allCandidates = allCandidates.filter(c => {
                 const ch = String(c.code).replace(/\./g, '').substring(0, 2);
-                return allowedChapters.has(ch);
+                return c._localCatalogue || allowedChapters.has(ch);
             });
             console.log(`Filtered candidates by allowed chapters [${Array.from(allowedChapters).join(',')}]: ${preFilterCount} → ${allCandidates.length}`);
         }
@@ -2823,6 +2843,7 @@ app.post('/api/classify', async (req, res) => {
         const isNonFoodGood = !looksLikeFood;
         if (isNonFoodGood) {
             allCandidates = allCandidates.filter(c => {
+                if (c._localCatalogue) return true;
                 const ch = String(c.code).replace(/\./g, '').substring(0, 2);
                 // Chapters the taxonomy/AI extractor explicitly allowed are
                 // intentional (e.g. 14 for coconut shell, 38 for insecticides,
@@ -2849,10 +2870,16 @@ app.post('/api/classify', async (req, res) => {
                     code: normCode,
                     description: c.desc || c.description || '',
                     articleDescription: candidateArticleDescription(c),
-                    _curated: Boolean(c._curated)
+                    _curated: Boolean(c._curated),
+                    _localCatalogue: Boolean(c._localCatalogue),
+                    localScore: Number(c.score || 0)
                 });
             } else {
                 if (c._curated) existing._curated = true;
+                if (c._localCatalogue) {
+                    existing._localCatalogue = true;
+                    existing.localScore = Math.max(existing.localScore || 0, Number(c.score || 0));
+                }
                 if (!existing.articleDescription && candidateArticleDescription(c)) {
                     existing.articleDescription = candidateArticleDescription(c);
                 }
@@ -2887,6 +2914,7 @@ app.post('/api/classify', async (req, res) => {
             else if (allowedChapters && allowedChapters.has(ch2)) score += 50;
             // Curated fallback candidates from taxonomy rules get TOP priority
             if (c._curated) score += 200;
+            if (c._localCatalogue) score += 150 + Math.max(0, c.localScore) * 100;
 
             const titleWords = productTitle.toLowerCase().split(/\s+/);
             const descLower = (c.description || '').toLowerCase();
@@ -2902,12 +2930,11 @@ app.post('/api/classify', async (req, res) => {
         });
 
         scoredCandidates.sort((a, b) => b.score - a.score);
-        let topCandidates = scoredCandidates.slice(0, 25).map(c => ({
+        let topCandidates = scoredCandidates.slice(0, 40).map(c => ({
             code: c.code,
             description: c.description,
             articleDescription: candidateArticleDescription(c)
         }));
-        const localCatalogueCandidates = findLocalTariffCandidates(productTitle, 25);
         const currentCandidateCodes = new Set(topCandidates.map(candidate => candidate.code));
         if (localCatalogueCandidates[0]?.score >= 0.45
             && !localCatalogueCandidates.some(candidate => currentCandidateCodes.has(candidate.code))) {
@@ -3088,7 +3115,7 @@ app.post('/api/classify', async (req, res) => {
                     articleDescription = decisionResult.articleDescription;
                     productName = decisionResult.productName;
                 } else {
-                    console.log('Step 3: Selecting best HS Code (single LLM chat completion call)...');
+                    console.log(`Step 3: Selecting best HS Code with OpenRouter (${OPENROUTER_MODEL})...`);
                     try {
                         const selectionResponse = await openai.chat.completions.create({
                             model: OPENROUTER_MODEL,
