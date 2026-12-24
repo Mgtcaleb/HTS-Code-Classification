@@ -1109,6 +1109,60 @@ const HTS_TAXONOMY_RULES = [
             { code: "94036000", desc: "Other wooden furniture" },
             { code: "94039000", desc: "Parts of furniture" }
         ]
+    },
+    // High certainty office and retail goods. Keep these ahead of model
+    // selection: the local Indian tariff snapshot already contains their
+    // exact 8-digit lines, and generic title similarity has repeatedly chosen
+    // unrelated Chapter 96/40 entries for these products.
+    {
+        category: "Graphite and Wooden Pencils",
+        pattern: /\b(graphite|wooden|\b2b\b|\bhb(?:\s*\/\s*2)?\b|super\s+dark)\b.{0,55}\bpencils?\b/i,
+        headings: ["9609"],
+        allowedChapters: ["96"],
+        exactCode: "96091000",
+        fallbackCandidates: [{ code: "96091000", desc: LOCAL_HSN_DESCRIPTIONS["96091000"] }]
+    },
+    {
+        category: "Rubber Erasers",
+        pattern: /\b(erasers?|erasners?)\b/i,
+        negativePattern: /\b(pencils?|sharp(?:ener|ner)|eraser\s+and\s+sharpener\s+sets?)\b/i,
+        headings: ["4016"],
+        allowedChapters: ["40"],
+        exactCode: "40169200",
+        fallbackCandidates: [{ code: "40169200", desc: LOCAL_HSN_DESCRIPTIONS["40169200"] }]
+    },
+    {
+        category: "Pencil Sharpeners",
+        pattern: /\b(sharpeners?|sharpners?|pencil\s+sharpening\s+tools?)\b/i,
+        headings: ["8214"],
+        allowedChapters: ["82"],
+        exactCode: "82141010",
+        fallbackCandidates: [{ code: "82141010", desc: LOCAL_HSN_DESCRIPTIONS["82141010"] }]
+    },
+    {
+        category: "Graphite Pencils",
+        pattern: /\b(graphite\s+pencils?|wooden\s+pencils?|hb\s+pencils?|pencils?)\b/i,
+        negativePattern: /\b(sharp(?:ener|ner)|eraser|pencil\s+lead|mechanical\s+pencil|propelling\s+pencil|writing\s+kit|scholar\s+kit)\b/i,
+        headings: ["9609"],
+        allowedChapters: ["96"],
+        exactCode: "96091000",
+        fallbackCandidates: [{ code: "96091000", desc: LOCAL_HSN_DESCRIPTIONS["96091000"] }]
+    },
+    {
+        category: "Hearing Aid Parts and Accessories",
+        pattern: /\b(hearing\s+aid|hearing\s+amplifier)\b.*\b(part|replacement|hook|ear\s+hook|accessor(?:y|ies))\b/i,
+        headings: ["9021"],
+        allowedChapters: ["90"],
+        exactCode: "90219010",
+        fallbackCandidates: [{ code: "90219010", desc: LOCAL_HSN_DESCRIPTIONS["90219010"] }]
+    },
+    {
+        category: "Macaroons and Bakery Products",
+        pattern: /\b(macaroons?)\b/i,
+        headings: ["1905"],
+        allowedChapters: ["19"],
+        exactCode: "19059090",
+        fallbackCandidates: [{ code: "19059090", desc: LOCAL_HSN_DESCRIPTIONS["19059090"] }]
     }
 ];
 
@@ -2824,6 +2878,19 @@ app.post('/api/classify', async (req, res) => {
             description: c.description,
             articleDescription: candidateArticleDescription(c)
         }));
+
+        // Exact, locally verified tariff mappings must not be second-guessed
+        // by an LLM or rejected because ICEGATE is down. Keep AI selection for
+        // categories where the title does not settle the tariff line.
+        if (matchedTaxonomy?.exactCode) {
+            const exactCode = matchedTaxonomy.exactCode;
+            hsCode = exactCode;
+            articleDescription = LOCAL_HSN_DESCRIPTIONS[exactCode]
+                || matchedTaxonomy.fallbackCandidates?.find(c => c.code === exactCode)?.desc
+                || '';
+            productName = cleanCustomsTitle(productTitle);
+            console.log(`Using exact local tariff match ${exactCode} for ${matchedTaxonomy.category}.`);
+        }
 
         // Do not allow a plausible-looking 8-digit code from a wholly unrelated
         // AI-selected heading to pass through. Compare the product against the
