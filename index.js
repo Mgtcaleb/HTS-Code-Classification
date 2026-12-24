@@ -1182,7 +1182,7 @@ async function extractAiHeadings(title) {
         const cached = aiHeadingCache.get(cacheKey);
         // A cached empty/heuristic-less result must not poison future calls:
         // free-tier models are flaky, so retry once on a useless cache entry.
-        if (cached && Array.isArray(cached.headings) && cached.headings.length > 0) {
+        if (cached && (cached.headings?.length > 0 || cached.category || cached.refinedName || cached.searchTerms?.length > 0)) {
             return cached;
         }
         aiHeadingCache.delete(cacheKey);
@@ -1197,7 +1197,7 @@ async function extractAiHeadings(title) {
             modelOverride: headingFallbackModel,
             skipHuggingFace: true
         });
-        if (result && Array.isArray(result.headings) && result.headings.length > 0) {
+        if (result && (result.headings?.length > 0 || result.category || result.refinedName || result.searchTerms?.length > 0)) {
             aiHeadingCache.set(cacheKey, result);
             return result;
         }
@@ -1219,7 +1219,7 @@ async function extractAiHeadingsOnce(title, { modelOverride = null, skipHuggingF
             messages: [
                 {
                     role: 'system',
-                    content: 'Classify the exact physical product under HS / India ITC-HS. Identify the main article noun first; use material and function as supporting details. Ignore brand, color, audience, marketing, freebies, pack size, and broad words like accessory. Do not select a heading because it shares only an incidental material or adjective with the title. Return ONLY JSON: {"refinedName":"short product type","headings":["4-digit heading"],"allowedChapters":["2-digit chapter"]}. Headings must match the main product article and their chapter numbers. If product identity is unclear, return empty arrays. No prose.'
+                    content: 'Read the product title and return compact JSON only: {"refinedName":"main article noun","category":"customs category","material":"only if stated or certain","ingredients":"only if relevant and stated","use":"main function","searchTerms":["2-5 tariff search terms"],"headings":["up to 3 likely 4-digit HS headings"],"allowedChapters":["2-digit chapters"]}. Ignore brand, model, color, promotion, pack size and freebies. Do not infer unstated composition. Prioritize the main product, not incidental material words. Keep every field brief; use empty strings/arrays when unknown.'
                 },
                 { role: 'user', content: title }
             ],
@@ -1237,10 +1237,21 @@ async function extractAiHeadingsOnce(title, { modelOverride = null, skipHuggingF
             const normalized = {
                 refinedName: typeof parsed.refinedName === 'string' && parsed.refinedName.trim()
                     ? parsed.refinedName.trim()
+                    : typeof parsed.name === 'string' && parsed.name.trim()
+                        ? parsed.name.trim()
                     : cleanCustomsTitle(title),
+                category: typeof parsed.category === 'string' ? parsed.category.trim() : '',
+                material: typeof parsed.material === 'string' ? parsed.material.trim() : '',
+                ingredients: typeof parsed.ingredients === 'string' ? parsed.ingredients.trim() : '',
+                intendedUse: typeof (parsed.use || parsed.intendedUse) === 'string' ? String(parsed.use || parsed.intendedUse).trim() : '',
+                searchTerms: [],
                 headings: [],
                 allowedChapters: []
             };
+            const rawTerms = parsed.searchTerms || parsed.terms || parsed.keywords || [];
+            normalized.searchTerms = [...new Set((Array.isArray(rawTerms) ? rawTerms : String(rawTerms).split(/[,;|]/))
+                .map(term => String(term).trim())
+                .filter(term => term.length >= 2 && term.length <= 48))].slice(0, 5);
             const rawHeadings = parsed.headings || parsed.heading || parsed.HSHeadings || parsed.codes || [];
             normalized.headings = [...new Set(
                 (Array.isArray(rawHeadings) ? rawHeadings : [rawHeadings])
@@ -2738,7 +2749,7 @@ app.post('/api/classify', async (req, res) => {
         let curatedFallback = [];
         let keywordBootstrap = null;
         let localCatalogueCandidates = findLocalTariffCandidates(productTitle, 60);
-        let localCatalogueBootstrap = false;
+        let classificationFacts = null;
         let allCandidates = [];
         // identifiedCategory is hoisted to the handler scope above.
 
@@ -2751,33 +2762,19 @@ app.post('/api/classify', async (req, res) => {
             curatedFallback = matchedTaxonomy.fallbackCandidates;
             identifiedCategory = matchedTaxonomy.category;
             productName = cleanCustomsTitle(productTitle);
-        } else if (localCatalogueCandidates.length > 0
-            && localCatalogueCandidates[0].score >= 0.65) {
-            // If the title itself maps strongly to specific words in the local
-            // 8-digit descriptions, use that candidate set before asking a
-            // heading model. ICEGATE remains the duty/policy refresh source.
-            allCandidates = localCatalogueCandidates;
-            localCatalogueBootstrap = true;
-            productName = cleanCustomsTitle(productTitle);
-            console.log(`Step 1: Local tariff catalogue matched ${allCandidates.length} candidates from product-title terms.`);
-        } else if (productTitle.trim().split(/\s+/).filter(Boolean).length <= 3
-            && (keywordBootstrap = await icegateKeywordRescueWithExpansion(productTitle))) {
-            // Short product names often already contain the article noun. Try
-            // tariff-description lookup before spending time on an AI heading call.
-            targetHeadings = [String(keywordBootstrap.hsCode).replace(/\D/g, '').substring(0, 4)];
-            allowedChapters = new Set([targetHeadings[0].substring(0, 2)]);
-            allCandidates = keywordBootstrap.candidates?.length
-                ? keywordBootstrap.candidates
-                : [keywordBootstrap];
-            productName = keywordBootstrap.productName || cleanCustomsTitle(productTitle);
         } else {
-            // Dynamic path: AI heading and category extractor (with in-memory cache)
-            console.log('Step 1: Extracting target headings via AI extractor...');
+            // One compact AI analysis identifies the item category and useful
+            // tariff facts before the local 8-digit catalogue is searched.
+            console.log('Step 1: Analyzing product category and tariff facts with AI...');
             let aiInfo = await extractAiHeadings(productTitle);
-            if (!aiInfo || !aiInfo.headings?.length) {
-                aiInfo = heuristicHeadingsForTitle(productTitle);
+            const headingFallback = heuristicHeadingsForTitle(productTitle);
+            if (!aiInfo) {
+                aiInfo = headingFallback;
+            } else if (!aiInfo.headings?.length && headingFallback?.headings?.length) {
+                aiInfo = { ...aiInfo, headings: headingFallback.headings, allowedChapters: headingFallback.allowedChapters };
             }
             if (aiInfo) {
+                classificationFacts = aiInfo;
                 targetHeadings = aiInfo.headings || [];
                 if (aiInfo.allowedChapters && aiInfo.allowedChapters.length > 0) {
                     allowedChapters = new Set(aiInfo.allowedChapters);
@@ -2785,6 +2782,12 @@ app.post('/api/classify', async (req, res) => {
                 if (aiInfo.refinedName) {
                     productName = aiInfo.refinedName;
                 }
+                const enrichedSearchText = [
+                    productTitle, aiInfo.refinedName, aiInfo.category, aiInfo.material,
+                    aiInfo.ingredients, aiInfo.intendedUse, ...(aiInfo.searchTerms || [])
+                ].filter(Boolean).join(' ');
+                const enrichedLocalCandidates = findLocalTariffCandidates(enrichedSearchText, 60);
+                if (enrichedLocalCandidates.length > 0) localCatalogueCandidates = enrichedLocalCandidates;
             }
         }
 
@@ -2792,7 +2795,7 @@ app.post('/api/classify', async (req, res) => {
         console.log(`Step 2: Fetching targeted ICEGATE Tariffs for headings: [${targetHeadings.join(', ')}]...`);
 
         // Search ICEGATE for targeted 4-digit headings in parallel (blazing fast)
-        if (targetHeadings.length > 0 && !keywordBootstrap && !localCatalogueBootstrap) {
+        if (targetHeadings.length > 0 && !keywordBootstrap) {
             const headingPromises = targetHeadings.slice(0, 4).map(h => searchIcegateByHeading(h));
             const results = await Promise.all(headingPromises);
             for (const list of results) {
@@ -2801,7 +2804,7 @@ app.post('/api/classify', async (req, res) => {
         }
 
         // If USITC is explicitly enabled, also query USITC
-        if (ENABLE_USITC && targetHeadings.length > 0 && !keywordBootstrap && !localCatalogueBootstrap) {
+        if (ENABLE_USITC && targetHeadings.length > 0 && !keywordBootstrap) {
             const usitcPromises = targetHeadings.slice(0, 4).map(h => searchTariffs(h));
             const usitcResults = await Promise.all(usitcPromises);
             for (const list of usitcResults) {
@@ -3064,6 +3067,16 @@ app.post('/api/classify', async (req, res) => {
 
         // Build a numbered list so the LLM can reference easily
         const candidateListText = topCandidates.map((c, i) => `${i+1}. Code: ${c.code} | Description: ${candidateArticleDescription(c)}`).join('\n');
+        const productFactsText = classificationFacts
+            ? `AI product facts: ${JSON.stringify({
+                category: classificationFacts.category || '',
+                product: classificationFacts.refinedName || '',
+                material: classificationFacts.material || '',
+                ingredients: classificationFacts.ingredients || '',
+                use: classificationFacts.intendedUse || '',
+                terms: classificationFacts.searchTerms || []
+            })}\n\n`
+            : '';
 
         // ── Step 3: Select best match using Hugging Face Brain, Decisions API, or Chat ──
         if (hfClient) {
@@ -3074,7 +3087,7 @@ app.post('/api/classify', async (req, res) => {
                     temperature: 0,
                     messages: [
                         { role: 'system', content: SELECTION_PROMPT },
-                        { role: 'user', content: `Original Product Title: ${productTitle}\n\nValid USITC Candidates (you MUST pick from this list):\n${candidateListText}` }
+                        { role: 'user', content: `${productFactsText}Original Product Title: ${productTitle}\n\nValid USITC Candidates (you MUST pick from this list):\n${candidateListText}` }
                     ]
                 });
                 const selectionText = selectionResponse.choices[0]?.message?.content?.trim() || '';
@@ -3123,7 +3136,7 @@ app.post('/api/classify', async (req, res) => {
                             provider: { sort: 'latency' },
                             messages: [
                                 { role: 'system', content: SELECTION_PROMPT },
-                                { role: 'user', content: `Original Product Title: ${productTitle}\n\nValid Official Candidates (you MUST pick from this list):\n${candidateListText}` }
+                                { role: 'user', content: `${productFactsText}Original Product Title: ${productTitle}\n\nValid Official Candidates (you MUST pick from this list):\n${candidateListText}` }
                             ]
                         });
                         const selectionText = selectionResponse.choices[0]?.message?.content?.trim() || '';
