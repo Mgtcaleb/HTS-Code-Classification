@@ -537,7 +537,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (isStopped) return;
             const row = rows[i];
             const statusCell = row.querySelector('.col-status');
-            statusCell.innerHTML = '<span class="status-badge status-processing">Processing...</span>';
+            statusCell.innerHTML = '<span class="status-badge status-processing">Starting… 0.0s</span>';
 
             // Only auto-scroll on small batches to prevent browser jank on 1000 items
             if (totalItems <= 15) {
@@ -545,13 +545,42 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             let requestWasAborted = false;
+            const requestId = crypto.randomUUID();
+            const requestStartedAt = Date.now();
+            const progressController = new AbortController();
+            let latestProgress = null;
+            let progressPollBusy = false;
+            const seconds = ms => `${(Math.max(0, ms) / 1000).toFixed(1)}s`;
+            const refreshClassificationProgress = async () => {
+                if (progressPollBusy || progressController.signal.aborted) return;
+                progressPollBusy = true;
+                try {
+                    const progressResponse = await fetch(`/api/classify-progress/${encodeURIComponent(requestId)}`, {
+                        cache: 'no-store',
+                        signal: progressController.signal
+                    });
+                    if (!progressResponse.ok) return;
+                    latestProgress = await progressResponse.json();
+                    if (!latestProgress.complete) {
+                        const currentSeconds = seconds(latestProgress.elapsedMs);
+                        const stageSeconds = seconds(latestProgress.stageElapsedMs);
+                        statusCell.innerHTML = `<span class="status-badge status-processing" title="Current stage: ${escapeHTML(latestProgress.stage)} for ${stageSeconds}">${escapeHTML(latestProgress.stage)} · ${currentSeconds}</span>`;
+                    }
+                } catch (progressError) {
+                    if (progressError.name !== 'AbortError') console.debug('Classification progress is temporarily unavailable.');
+                } finally {
+                    progressPollBusy = false;
+                }
+            };
+            const progressTimer = setInterval(refreshClassificationProgress, 900);
             try {
                 const classifyRequest = () => fetch('/api/classify', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ productTitle: workingItems[i], ...analyticsContext() }),
+                    body: JSON.stringify({ productTitle: workingItems[i], requestId, ...analyticsContext() }),
                     signal: activeRunController.signal
                 });
+                refreshClassificationProgress();
                 let response = await classifyRequest();
 
                 // Render can briefly return an HTML gateway error while its
@@ -575,12 +604,16 @@ document.addEventListener('DOMContentLoaded', () => {
                         const retry = await fetch('/api/classify', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ productTitle: workingItems[i], ...analyticsContext() }),
+                            body: JSON.stringify({ productTitle: workingItems[i], requestId, ...analyticsContext() }),
                             signal: activeRunController.signal
                         });
                         if (retry.ok) response = retry;
                     }
                 }
+
+                while (progressPollBusy) await new Promise(resolve => setTimeout(resolve, 25));
+                await refreshClassificationProgress();
+                while (progressPollBusy) await new Promise(resolve => setTimeout(resolve, 25));
 
                 let data;
                 const text = await response.text();
@@ -595,7 +628,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
 
                 if (response.status === 422) {
-                    statusCell.innerHTML = '<span class="status-badge status-pending">Needs detail</span>';
+                    statusCell.innerHTML = `<span class="status-badge status-pending" title="Classification request completed in ${seconds(latestProgress?.elapsedMs || Date.now() - requestStartedAt)}">Needs detail · ${seconds(latestProgress?.elapsedMs || Date.now() - requestStartedAt)}</span>`;
                     row.querySelector('.col-desc').textContent = data.error;
                     detailCount++;
                     return;
@@ -645,7 +678,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     row.querySelector('.col-desc').textContent = data.result || '';
                 }
 
-                statusCell.innerHTML = '<span class="status-badge status-success">Done</span>';
+                const totalSeconds = latestProgress?.elapsedMs || (Date.now() - requestStartedAt);
+                const timingDetails = latestProgress?.stageTimings
+                    ? Object.entries(latestProgress.stageTimings).map(([stage, ms]) => `${stage}: ${seconds(ms)}`).join(' · ')
+                    : 'Total request time';
+                statusCell.innerHTML = `<span class="status-badge status-success" title="${escapeHTML(timingDetails)}">Done · ${seconds(totalSeconds)}</span>`;
                 const teachBtn = row.querySelector('.teach-btn');
                 if (teachBtn) teachBtn.classList.remove('hidden');
                 successCount++;
@@ -656,12 +693,14 @@ document.addEventListener('DOMContentLoaded', () => {
                     statusCell.innerHTML = '<span class="status-badge status-pending">Stopped</span>';
                     return;
                 }
-                statusCell.innerHTML = '<span class="status-badge status-error">Error</span>';
+                statusCell.innerHTML = `<span class="status-badge status-error" title="Request time: ${seconds(latestProgress?.elapsedMs || Date.now() - requestStartedAt)}">Error · ${seconds(latestProgress?.elapsedMs || Date.now() - requestStartedAt)}</span>`;
                 row.querySelector('.col-desc').textContent = err.message;
                 const teachBtn = row.querySelector('.teach-btn');
                 if (teachBtn) teachBtn.classList.remove('hidden');
                 errorCount++;
             } finally {
+                clearInterval(progressTimer);
+                progressController.abort();
                 if (!requestWasAborted) {
                     completedCount++;
                     updateProgress();

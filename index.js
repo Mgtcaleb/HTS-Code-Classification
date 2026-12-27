@@ -680,6 +680,46 @@ async function selectWithDecisionsApi(model, productTitle, topCandidates) {
 // ── In-memory cache: same product title → same result, zero tokens ──
 const resultCache = new Map();
 const aiHeadingCache = new Map();
+const classificationProgress = new Map();
+
+function startClassificationProgress(id) {
+    if (!id) return null;
+    const now = Date.now();
+    const progress = { id, startedAt: now, stageStartedAt: now, stage: 'Starting classification', stageTimings: {}, complete: false };
+    classificationProgress.set(id, progress);
+    return progress;
+}
+
+function setClassificationStage(progress, stage) {
+    if (!progress || progress.complete || progress.stage === stage) return;
+    const now = Date.now();
+    progress.stageTimings[progress.stage] = (progress.stageTimings[progress.stage] || 0) + now - progress.stageStartedAt;
+    progress.stage = stage;
+    progress.stageStartedAt = now;
+}
+
+function finishClassificationProgress(progress) {
+    if (!progress || progress.complete) return;
+    const now = Date.now();
+    progress.stageTimings[progress.stage] = (progress.stageTimings[progress.stage] || 0) + now - progress.stageStartedAt;
+    progress.complete = true;
+    progress.elapsedMs = now - progress.startedAt;
+    setTimeout(() => classificationProgress.delete(progress.id), 2 * 60 * 1000).unref?.();
+}
+
+app.get('/api/classify-progress/:id', (req, res) => {
+    const progress = classificationProgress.get(req.params.id);
+    if (!progress) return res.status(404).json({ error: 'Progress not found' });
+    const now = Date.now();
+    res.set('Cache-Control', 'no-store');
+    res.json({
+        stage: progress.stage,
+        complete: progress.complete,
+        elapsedMs: progress.elapsedMs || now - progress.startedAt,
+        stageElapsedMs: progress.complete ? 0 : now - progress.stageStartedAt,
+        stageTimings: progress.stageTimings
+    });
+});
 
 // ── Fast-path HTS Taxonomy for Commercial E-commerce & Retail Goods ──
 const HTS_TAXONOMY_RULES = [
@@ -2666,6 +2706,11 @@ function extractAmazonProduct(html) {
 
 app.post('/api/classify', async (req, res) => {
     console.log('Received classification request.');
+    const requestId = typeof req.body?.requestId === 'string' && /^[a-z0-9-]{8,100}$/i.test(req.body.requestId)
+        ? req.body.requestId
+        : null;
+    const progress = startClassificationProgress(requestId);
+    if (progress) res.once('finish', () => finishClassificationProgress(progress));
     
     try {
         let { productTitle } = req.body;
@@ -2675,6 +2720,7 @@ app.post('/api/classify', async (req, res) => {
         }
 
         // ── Cache check: if we already classified this exact title, return instantly (0 tokens) ──
+        setClassificationStage(progress, 'Checking saved results');
         const cacheKey = productTitle.trim().toLowerCase();
         if (resultCache.has(cacheKey)) {
             console.log('Cache HIT — returning cached result (0 tokens used).');
@@ -2685,6 +2731,7 @@ app.post('/api/classify', async (req, res) => {
         try {
             const page = pageFor(rawInput);
             if (page) {
+                setClassificationStage(progress, 'Reading product listing');
                 const preferredAsin = extractAsin(rawInput);
                 let amazonUrl = null;
                 try {
@@ -2794,6 +2841,7 @@ app.post('/api/classify', async (req, res) => {
             productName = 'Non-electronic plastic toy';
         } else {
             // ── Step 1: Smart Product Identification & Targeted HS Headings ──
+        setClassificationStage(progress, 'Identifying product category');
         let targetHeadings = [];
         let allowedChapters = null;
         let curatedFallback = [];
@@ -2842,6 +2890,7 @@ app.post('/api/classify', async (req, res) => {
         }
 
         // ── Step 2: Fetch ICEGATE Tariffs Targeted by Heading in Parallel (Fast & Accurate) ──
+        setClassificationStage(progress, 'Fetching tariff candidates');
         console.log(`Step 2: Fetching targeted ICEGATE Tariffs for headings: [${targetHeadings.join(', ')}]...`);
 
         // Search ICEGATE for targeted 4-digit headings in parallel (blazing fast)
@@ -3129,6 +3178,7 @@ app.post('/api/classify', async (req, res) => {
             : '';
 
         // ── Step 3: Select best match using Hugging Face Brain, Decisions API, or Chat ──
+        setClassificationStage(progress, 'Selecting the best HS code');
         if (hfClient) {
             console.log(`Step 3: Selecting best HS Code using Hugging Face Brain (${HF_MODEL})...`);
             try {
@@ -3257,6 +3307,7 @@ app.post('/api/classify', async (req, res) => {
         // Resolve the exact selected tariff item's full heading hierarchy from
         // ICEGATE. This covers AI, taxonomy, override, and fallback code paths
         // uniformly, since many official leaf rows are abbreviated (e.g. "Of cotton").
+        setClassificationStage(progress, 'Verifying tariff description');
         const officialDescriptionRows = await searchIcegateByHeading(hsCode.substring(0, 4));
         const officialDescriptionMatch = officialDescriptionRows.find(item =>
             String(item.code).replace(/\D/g, '') === String(hsCode).replace(/\D/g, '')
@@ -3266,6 +3317,7 @@ app.post('/api/classify', async (req, res) => {
         }
 
         // ── Step 4: Fetch rate using the VALIDATED code ──
+        setClassificationStage(progress, 'Fetching duty and import policy');
         let indiaData = null;
         // Meaningful India Description is resolved just below (needs the
         // async semantic fallback); used when ICEGATE data is unavailable.
