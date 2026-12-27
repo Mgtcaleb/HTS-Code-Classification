@@ -352,6 +352,15 @@ let embedderFailed = false;
 let embedderStatus = EMBED_ENABLED ? 'loading' : 'disabled';
 const embeddingCache = new Map();
 const EMBED_CACHE_MAX = 1000;
+const MAX_RESULT_CACHE_ENTRIES = 500;
+const MAX_AI_HEADING_CACHE_ENTRIES = 2000;
+
+function setBoundedCache(cache, key, value, maxEntries) {
+    // Map insertion order provides a simple bounded FIFO cache.
+    if (cache.has(key)) cache.delete(key);
+    cache.set(key, value);
+    while (cache.size > maxEntries) cache.delete(cache.keys().next().value);
+}
 
 async function loadEmbedder() {
     if (!EMBED_ENABLED || embedderFailed) return null;
@@ -395,13 +404,17 @@ async function embedTexts(texts) {
         const keys = texts.map(t => String(t || '').trim().toLowerCase());
         const missing = [...new Set(keys.filter(k => k && !embeddingCache.has(k)))];
         if (missing.length > 0) {
-            const chunkSize = 64;
+            // Smaller batches reduce transient ONNX activation memory. The
+            // same model and vectors are used; inference results are unchanged.
+            const chunkSize = 16;
             for (let start = 0; start < missing.length; start += chunkSize) {
                 const chunk = missing.slice(start, start + chunkSize);
                 const out = await extractor(chunk, { pooling: 'mean', normalize: true });
                 const dim = out.dims[out.dims.length - 1];
                 chunk.forEach((key, idx) => {
-                    const vec = Array.prototype.slice.call(out.data.subarray(idx * dim, (idx + 1) * dim));
+                    // Keep the model's native compact representation. Converting
+                    // each vector to a JS number[] costs several times more heap.
+                    const vec = Float32Array.from(out.data.subarray(idx * dim, (idx + 1) * dim));
                     if (embeddingCache.size >= EMBED_CACHE_MAX) embeddingCache.delete(embeddingCache.keys().next().value);
                     embeddingCache.set(key, vec);
                 });
@@ -1209,7 +1222,7 @@ async function extractAiHeadings(title) {
             skipHuggingFace: true
         });
         if (result && (result.headings?.length > 0 || result.category || result.refinedName || result.searchTerms?.length > 0)) {
-            aiHeadingCache.set(cacheKey, result);
+            setBoundedCache(aiHeadingCache, cacheKey, result, MAX_AI_HEADING_CACHE_ENTRIES);
             return result;
         }
         if (attempt === 0) console.warn(`extractAiHeadings attempt 1 unusable for "${title}", retrying...`);
@@ -1218,7 +1231,7 @@ async function extractAiHeadings(title) {
     // Cache the flag so we don't hammer the model repeatedly, but return
     // heuristics (if any) rather than the empty result.
     const fallback = heuristicHeadingsForTitle(title);
-    if (fallback) aiHeadingCache.set(cacheKey, fallback);
+    if (fallback) setBoundedCache(aiHeadingCache, cacheKey, fallback, MAX_AI_HEADING_CACHE_ENTRIES);
     return fallback;
 }
 
@@ -1747,25 +1760,43 @@ function tariffTerms(text) {
         && !['article', 'thereof', 'other', 'goods', 'item', 'product', 'accessory'].includes(word)));
 }
 
-const LOCAL_TARIFF_SEARCH_ROWS = (() => {
+const LOCAL_TARIFF_SEARCH_INDEX = (() => {
     const rows = new Map();
     for (const row of LOCAL_CLASSIFICATION_ROWS) {
         const code = String(row.code || '').replace(/\D/g, '');
         const description = row.desc || row.description || row.articleDescription || '';
         if (/^\d{8}$/.test(code) && description && !rows.has(code)) {
-            rows.set(code, { code, description, terms: tariffTerms(description), leafTerms: tariffTerms(description.split(/[:;]/).slice(-1)[0]) });
+            rows.set(code, description);
         }
     }
     const docFrequency = new Map();
-    for (const row of rows.values()) {
-        for (const term of row.terms) docFrequency.set(term, (docFrequency.get(term) || 0) + 1);
+    const postings = new Map();
+    const leafPostings = new Map();
+    const addPosting = (index, term, rowIndex) => {
+        let posting = index.get(term);
+        if (!posting) index.set(term, posting = []);
+        posting.push(rowIndex);
+    };
+    const codes = [...rows.keys()];
+    const descriptions = [...rows.values()];
+    for (let rowIndex = 0; rowIndex < codes.length; rowIndex++) {
+        const description = descriptions[rowIndex];
+        const terms = tariffTerms(description);
+        for (const term of terms) {
+            docFrequency.set(term, (docFrequency.get(term) || 0) + 1);
+            addPosting(postings, term, rowIndex);
+        }
+        for (const term of tariffTerms(description.split(/[:;]/).slice(-1)[0])) {
+            addPosting(leafPostings, term, rowIndex);
+        }
     }
-    return { rows: [...rows.values()], docFrequency, count: rows.size };
+    return { codes, descriptions, docFrequency, postings, leafPostings, count: codes.length };
 })();
-const LOCAL_TARIFF_VOCAB = [...LOCAL_TARIFF_SEARCH_ROWS.docFrequency.keys()];
+const LOCAL_TARIFF_VOCAB = [...LOCAL_TARIFF_SEARCH_INDEX.docFrequency.keys()];
 
 function findLocalTariffCandidates(productTitle, limit = 25) {
-    const knownTerms = LOCAL_TARIFF_SEARCH_ROWS.docFrequency;
+    const index = LOCAL_TARIFF_SEARCH_INDEX;
+    const knownTerms = index.docFrequency;
     const editDistanceIsOne = (left, right) => {
         if (Math.abs(left.length - right.length) > 1) return false;
         let i = 0;
@@ -1794,17 +1825,25 @@ function findLocalTariffCandidates(productTitle, limit = 25) {
     const uniqueQueryTerms = [...new Set(queryTerms)];
     if (!uniqueQueryTerms.length) return [];
     const weights = new Map(uniqueQueryTerms.map(term => [term,
-        Math.min(5, Math.log((LOCAL_TARIFF_SEARCH_ROWS.count + 1) / (knownTerms.get(term) + 1)) + 1)
+        Math.min(5, Math.log((index.count + 1) / (knownTerms.get(term) + 1)) + 1)
     ]));
     const queryWeight = [...weights.values()].reduce((sum, weight) => sum + weight, 0);
-    return LOCAL_TARIFF_SEARCH_ROWS.rows.map(row => {
-        let score = 0;
-        for (const [term, weight] of weights) {
-            if (row.terms.has(term)) score += weight * (row.leafTerms.has(term) ? 1.5 : 1);
+    const scores = new Map();
+    for (const [term, weight] of weights) {
+        const rows = index.postings.get(term) || [];
+        const leafRows = new Set(index.leafPostings.get(term) || []);
+        for (const rowIndex of rows) {
+            scores.set(rowIndex, (scores.get(rowIndex) || 0) + weight * (leafRows.has(rowIndex) ? 1.5 : 1));
         }
-        return { code: row.code, description: row.description, articleDescription: row.description, score: score / queryWeight };
-    }).filter(row => row.score > 0)
-        .sort((a, b) => b.score - a.score)
+    }
+    return [...scores].map(([rowIndex, score]) => ({
+        rowIndex,
+        code: index.codes[rowIndex],
+        description: index.descriptions[rowIndex],
+        articleDescription: index.descriptions[rowIndex],
+        score: score / queryWeight
+    })).sort((a, b) => b.score - a.score || a.rowIndex - b.rowIndex)
+        .map(({ rowIndex, ...candidate }) => candidate)
         .slice(0, limit);
 }
 
@@ -3282,7 +3321,7 @@ app.post('/api/classify', async (req, res) => {
         };
 
         // ── Cache the result ──
-        resultCache.set(cacheKey, responsePayload);
+        setBoundedCache(resultCache, cacheKey, responsePayload, MAX_RESULT_CACHE_ENTRIES);
         console.log('Result cached for future lookups.');
 
         // ── Log to Supabase Search History (Fire and Forget) ──
