@@ -43,6 +43,17 @@ if (!adminSupabase) {
 
 const app = express();
 app.set('trust proxy', 1);
+const CANONICAL_SITE_HOST = 'buddydrop.space';
+const LEGACY_RENDER_HOST = 'hts-code-classification.onrender.com';
+app.use((req, res, next) => {
+    const requestHost = String(req.headers.host || '').split(':')[0].toLowerCase();
+    if (requestHost === LEGACY_RENDER_HOST
+        && ['GET', 'HEAD'].includes(req.method)
+        && !req.path.startsWith('/api/')) {
+        return res.redirect(301, `https://${CANONICAL_SITE_HOST}${req.originalUrl}`);
+    }
+    next();
+});
 app.use(express.json());
 
 function detectAnalyticsBot(userAgent) {
