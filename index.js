@@ -272,13 +272,24 @@ function lookupPublicIpv4Location(ip) {
 
 function saveAnalytics(table, row, options = {}) {
     if (!adminSupabase) return Promise.resolve({ error: new Error('Analytics storage is not configured') });
-    return adminSupabase.from(table).insert(row).select('id').single().then(result => {
+    const insert = value => adminSupabase.from(table).insert(value).select('id').single();
+    return (async () => {
+        let rowToSave = row;
+        let result = await insert(rowToSave);
+        const missingColumn = result.error?.message?.match(/Could not find the '([^']+)' column of '([^']+)' in the schema cache/i);
+        if (missingColumn?.[2] === table && ['public_ipv4', 'geo_accuracy_km'].includes(missingColumn[1])) {
+            console.warn(`Analytics schema for ${table} is missing ${missingColumn[1]}; saving event without optional geolocation fields until the migration is applied.`);
+            rowToSave = { ...rowToSave };
+            delete rowToSave[missingColumn[1]];
+            if (missingColumn[1] === 'public_ipv4') delete rowToSave.geo_accuracy_km;
+            result = await insert(rowToSave);
+        }
         if (result.error) console.warn(`Analytics insert failed (${table}):`, result.error.message);
-        else if (options.geolocate && row.public_ipv4 && result.data?.id) {
-            lookupPublicIpv4Location(row.public_ipv4).then(location => {
+        else if (options.geolocate && rowToSave.public_ipv4 && result.data?.id) {
+            lookupPublicIpv4Location(rowToSave.public_ipv4).then(location => {
                 if (!location) return;
                 const updates = Object.fromEntries(Object.entries(location).filter(([key, value]) =>
-                    value != null && (row[key] == null || row[key] === '')
+                    value != null && (rowToSave[key] == null || rowToSave[key] === '')
                 ));
                 if (!Object.keys(updates).length) return;
                 return adminSupabase.from(table).update(updates).eq('id', result.data.id).then(({ error }) => {
@@ -287,7 +298,7 @@ function saveAnalytics(table, row, options = {}) {
             }).catch(error => console.warn('Public IPv4 location update failed:', error.message));
         }
         return result;
-    }).catch(error => {
+    })().catch(error => {
         console.warn(`Analytics insert failed (${table}):`, error.message);
         return { error };
     });
