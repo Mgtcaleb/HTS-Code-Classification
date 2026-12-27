@@ -317,6 +317,7 @@ main > section + section { margin-top: 20px; }
     transition: width 0.4s var(--ease-out);
 }
 .progress-stats { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; font-size: 0.85rem; color: var(--text-muted); }
+.progress-activity { margin-top: 0.65rem; min-height: 1.2em; color: var(--emerald-strong); font-size: 0.88rem; font-weight: 600; }
 .stop-btn {
     background: #fef2f2; border: 1px solid #fecaca; color: #dc2626;
     padding: 0.4rem 0.9rem; border-radius: 999px; cursor: pointer;

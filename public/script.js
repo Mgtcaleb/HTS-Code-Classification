@@ -30,7 +30,27 @@ document.addEventListener('DOMContentLoaded', () => {
     const progressBarFill = document.getElementById('progress-bar-fill');
     const progressText = document.getElementById('progress-text');
     const progressSpeed = document.getElementById('progress-speed');
+    const progressActivity = document.getElementById('progress-activity');
     const stopBtn = document.getElementById('stop-btn');
+    const activeRequestProgress = new Map();
+    let lastRequestTiming = null;
+    const formatElapsed = ms => `${(Math.max(0, ms) / 1000).toFixed(1)}s`;
+    function renderProgressActivity() {
+        if (!progressActivity) return;
+        if (activeRequestProgress.size) {
+            const longest = [...activeRequestProgress.values()].sort((a, b) => b.elapsedMs - a.elapsedMs)[0];
+            const activeCount = activeRequestProgress.size;
+            progressActivity.textContent = `${longest.stage} · ${formatElapsed(longest.stageElapsedMs)} in this step · ${formatElapsed(longest.elapsedMs)} total${activeCount > 1 ? ` · ${activeCount} items processing` : ''}`;
+        } else if (lastRequestTiming) {
+            const stageSummary = Object.entries(lastRequestTiming.stageTimings || {})
+                .filter(([, ms]) => ms >= 100)
+                .map(([stage, ms]) => `${stage}: ${formatElapsed(ms)}`)
+                .join(' · ');
+            progressActivity.textContent = `Last item: ${formatElapsed(lastRequestTiming.elapsedMs)} total${stageSummary ? ` · ${stageSummary}` : ''}`;
+        } else {
+            progressActivity.textContent = '';
+        }
+    }
 
     // ── CSV Upload Elements ──
     const csvFileInput = document.getElementById('csv-file-input');
@@ -436,6 +456,9 @@ document.addEventListener('DOMContentLoaded', () => {
         progressBarFill.setAttribute('aria-valuenow', '0');
         progressText.textContent = 'Preparing product details (0%)';
         progressSpeed.textContent = '';
+        activeRequestProgress.clear();
+        lastRequestTiming = null;
+        renderProgressActivity();
         stopBtn.classList.remove('hidden');
         stopBtn.disabled = false;
         stopBtn.textContent = 'Stop Processing';
@@ -551,6 +574,8 @@ document.addEventListener('DOMContentLoaded', () => {
             let latestProgress = null;
             let progressPollBusy = false;
             const seconds = ms => `${(Math.max(0, ms) / 1000).toFixed(1)}s`;
+            activeRequestProgress.set(requestId, { stage: 'Starting classification', elapsedMs: 0, stageElapsedMs: 0 });
+            renderProgressActivity();
             const refreshClassificationProgress = async () => {
                 if (progressPollBusy || progressController.signal.aborted) return;
                 progressPollBusy = true;
@@ -561,6 +586,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     });
                     if (!progressResponse.ok) return;
                     latestProgress = await progressResponse.json();
+                    activeRequestProgress.set(requestId, latestProgress);
+                    renderProgressActivity();
                     if (!latestProgress.complete) {
                         const currentSeconds = seconds(latestProgress.elapsedMs);
                         const stageSeconds = seconds(latestProgress.stageElapsedMs);
@@ -701,6 +728,9 @@ document.addEventListener('DOMContentLoaded', () => {
             } finally {
                 clearInterval(progressTimer);
                 progressController.abort();
+                activeRequestProgress.delete(requestId);
+                lastRequestTiming = latestProgress || { elapsedMs: Date.now() - requestStartedAt, stageTimings: {} };
+                renderProgressActivity();
                 if (!requestWasAborted) {
                     completedCount++;
                     updateProgress();
