@@ -118,14 +118,15 @@ document.addEventListener('DOMContentLoaded', async () => {
             body.innerHTML = data.data.map(row => {
                 let cells;
                 const location = [row.city, row.region, row.postal_code, row.country, row.continent].filter(Boolean).join(', ')
-                    + (row.latitude != null && row.longitude != null ? ` (${row.latitude}, ${row.longitude})` : '');
+                    + (row.latitude != null && row.longitude != null ? ` (${row.latitude}, ${row.longitude})` : '')
+                    + (row.geo_accuracy_km != null ? ` ±${row.geo_accuracy_km} km` : '');
                 const device = [row.device, row.os].filter(Boolean).join(' / ');
                 const browser = [row.browser, row.browser_version].filter(Boolean).join(' ');
                 const locale = [row.language, row.timezone].filter(Boolean).join(' / ');
-                if (table === 'visits') cells = [formatDate(row.created_at), row.is_bot ? 'Bot' : 'Human', row.bot_name, row.ip, location, row.device_id, device, browser, locale, row.screen, row.path, row.referer, row.status_code];
-                else if (table === 'events') cells = [formatDate(row.created_at), row.is_bot ? 'Bot' : 'Human', row.bot_name, row.ip, location, row.device_id, device, browser, row.event, row.category, row.label, row.value, row.path];
+                if (table === 'visits') cells = [formatDate(row.created_at), row.is_bot ? 'Bot' : 'Human', row.bot_name, row.ip, row.public_ipv4, location, row.device_id, device, browser, locale, row.screen, row.path, row.referer, row.status_code];
+                else if (table === 'events') cells = [formatDate(row.created_at), row.is_bot ? 'Bot' : 'Human', row.bot_name, row.ip, row.public_ipv4, location, row.device_id, device, browser, row.event, row.category, row.label, row.value, row.path];
                 else if (table === 'feedback') cells = [formatDate(row.created_at), `${row.rating ?? ''}/5`, row.country, row.message, row.email, row.page];
-                else cells = [formatDate(row.created_at), row.email, row.ip, row.country, row.success ? 'Yes' : 'No'];
+                else cells = [formatDate(row.created_at), row.email, row.ip, row.public_ipv4, row.country, row.success ? 'Yes' : 'No'];
                 return `<tr>${cells.map(value => `<td>${escapeHtml(value)}</td>`).join('')}</tr>`;
             }).join('');
         } catch (error) { body.innerHTML = `<tr><td colspan="20" class="empty">${escapeHtml(error.message)}</td></tr>`; }

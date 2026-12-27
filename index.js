@@ -4,6 +4,7 @@ const express = require('express');
 const bcrypt = require('bcrypt');
 const crypto = require('crypto');
 const zlib = require('zlib');
+const net = require('net');
 const LOCAL_ICEGATE_TARIFFS = require('./data/icegate-full.json');
 const LOCAL_HSN_DESCRIPTIONS = require('./data/india-hsn-master-8digit.json');
 const LOCAL_HSN_BY_HEADING = Object.entries(LOCAL_HSN_DESCRIPTIONS).reduce((byHeading, [code, desc]) => {
@@ -107,7 +108,7 @@ function getRequestCookie(req, name) {
 }
 
 function hasAnalyticsConsent(req) {
-    return getRequestCookie(req, 'hts_analytics_consent') === 'accepted';
+    return getRequestCookie(req, 'hts_analytics_consent') === 'accepted-v2';
 }
 
 function requireAdmin(req, res, next) {
@@ -173,6 +174,7 @@ app.get('/ads.txt', (req, res) => {
 function getAnalyticsContext(req) {
     const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
     const ip = String(req.ip || forwarded || '').replace(/^::ffff:/, '').slice(0, 45) || null;
+    const publicIpv4 = isPublicIpv4(ip) ? ip : null;
     const userAgent = String(req.get('user-agent') || '').slice(0, 500) || null;
     const country = String(req.get('cf-ipcountry') || req.get('x-country-code') || req.get('x-vercel-ip-country') || '').slice(0, 100) || null;
     const visitorId = String(req.body?.visitorId || req.get('x-analytics-visitor-id') || getRequestCookie(req, 'hts_analytics_device') || '').slice(0, 64) || null;
@@ -186,7 +188,7 @@ function getAnalyticsContext(req) {
         return Number.isFinite(number) && number >= minimum && number <= maximum ? number : null;
     };
     return {
-        ip, country,
+        ip, public_ipv4: publicIpv4, country,
         city: String(req.get('cf-ipcity') || req.get('x-vercel-ip-city') || '').slice(0, 120) || null,
         region: String(req.get('cf-region') || req.get('x-vercel-ip-country-region') || '').slice(0, 120) || null,
         postal_code: String(req.get('cf-postal-code') || req.get('x-vercel-ip-postal-code') || '').slice(0, 20) || null,
@@ -208,10 +210,82 @@ function getAnalyticsContext(req) {
     };
 }
 
-function saveAnalytics(table, row) {
+function isPublicIpv4(value) {
+    if (!value || !net.isIPv4(value)) return false;
+    const [a, b, c] = value.split('.').map(Number);
+    return !(a === 0 || a === 10 || a === 127 || a >= 224
+        || (a === 100 && b >= 64 && b <= 127)
+        || (a === 169 && b === 254)
+        || (a === 172 && b >= 16 && b <= 31)
+        || (a === 192 && b === 168)
+        || (a === 192 && b === 0 && (c === 0 || c === 2))
+        || (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100)))
+        || (a === 203 && b === 0 && c === 113));
+}
+
+const ipGeoCache = new Map();
+const IP_GEO_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const IP_GEO_CACHE_MAX = 5000;
+
+function lookupPublicIpv4Location(ip) {
+    const apiKey = String(process.env.IPWHO_API_KEY || '').trim();
+    if (!apiKey || !isPublicIpv4(ip)) return Promise.resolve(null);
+    const cached = ipGeoCache.get(ip);
+    if (cached && cached.expiresAt > Date.now()) return cached.promise;
+    const promise = (async () => {
+        try {
+            const response = await fetch(`https://api.ipwho.org/ip/${encodeURIComponent(ip)}`, {
+                headers: { Authorization: `Bearer ${apiKey}` },
+                signal: AbortSignal.timeout(2500)
+            });
+            if (!response.ok) return null;
+            const payload = await response.json();
+            if (!payload?.success || !payload.data) return null;
+            const geo = payload.data.geoLocation || {};
+            const validCoordinate = (value, min, max) => {
+                const number = Number(value);
+                return Number.isFinite(number) && number >= min && number <= max ? number : null;
+            };
+            return {
+                country: String(geo.country || '').slice(0, 100) || null,
+                city: String(geo.city || '').slice(0, 120) || null,
+                region: String(geo.region || '').slice(0, 120) || null,
+                postal_code: String(geo.postal_Code || '').slice(0, 20) || null,
+                continent: String(geo.continent || '').slice(0, 40) || null,
+                timezone: String(payload.data.timezone?.time_zone || '').slice(0, 100) || null,
+                latitude: validCoordinate(geo.latitude, -90, 90),
+                longitude: validCoordinate(geo.longitude, -180, 180),
+                geo_accuracy_km: validCoordinate(geo.accuracy_radius, 0, 10000)
+            };
+        } catch (error) {
+            console.warn('Public IPv4 geolocation lookup failed:', error.message);
+            return null;
+        }
+    })();
+    ipGeoCache.set(ip, { promise, expiresAt: Date.now() + IP_GEO_CACHE_TTL_MS });
+    while (ipGeoCache.size > IP_GEO_CACHE_MAX) ipGeoCache.delete(ipGeoCache.keys().next().value);
+    promise.then(result => {
+        if (!result && ipGeoCache.get(ip)?.promise === promise) ipGeoCache.delete(ip);
+    });
+    return promise;
+}
+
+function saveAnalytics(table, row, options = {}) {
     if (!adminSupabase) return Promise.resolve({ error: new Error('Analytics storage is not configured') });
-    return adminSupabase.from(table).insert(row).then(result => {
+    return adminSupabase.from(table).insert(row).select('id').single().then(result => {
         if (result.error) console.warn(`Analytics insert failed (${table}):`, result.error.message);
+        else if (options.geolocate && row.public_ipv4 && result.data?.id) {
+            lookupPublicIpv4Location(row.public_ipv4).then(location => {
+                if (!location) return;
+                const updates = Object.fromEntries(Object.entries(location).filter(([key, value]) =>
+                    value != null && (row[key] == null || row[key] === '')
+                ));
+                if (!Object.keys(updates).length) return;
+                return adminSupabase.from(table).update(updates).eq('id', result.data.id).then(({ error }) => {
+                    if (error) console.warn(`IP location update failed (${table}):`, error.message);
+                });
+            }).catch(error => console.warn('Public IPv4 location update failed:', error.message));
+        }
         return result;
     }).catch(error => {
         console.warn(`Analytics insert failed (${table}):`, error.message);
@@ -2327,7 +2401,7 @@ app.post('/api/analytics/visit', async (req, res) => {
         method: 'GET',
         referer: analyticsRefererHost(req.body?.referer || req.get('referer')),
         status_code: 200
-    });
+    }, { geolocate: hasAnalyticsConsent(req) });
     if (error) return res.status(503).json({ success: false, error: 'Could not record page view' });
     return res.status(202).json({ success: true });
 });
@@ -2346,7 +2420,7 @@ app.post('/api/analytics/event', async (req, res) => {
         value: Number.isFinite(numericValue) ? Math.max(-2147483648, Math.min(2147483647, Math.round(numericValue))) : null,
         path: analyticsPath(req.body?.path),
         page_title: String(req.body?.pageTitle || '').slice(0, 200) || null
-    });
+    }, { geolocate: hasAnalyticsConsent(req) });
     if (error) return res.status(503).json({ success: false, error: 'Could not record event' });
     return res.status(202).json({ success: true });
 });

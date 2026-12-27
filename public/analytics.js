@@ -22,7 +22,8 @@
         }
         return value;
     };
-    const consent = () => readCookie(CONSENT_COOKIE) === 'accepted';
+    const CONSENT_ACCEPTED_VALUE = 'accepted-v2';
+    const consent = () => readCookie(CONSENT_COOKIE) === CONSENT_ACCEPTED_VALUE;
     const context = () => {
         if (!consent()) return {};
         const userAgent = navigator.userAgent || '';
@@ -97,7 +98,7 @@
     banner.innerHTML = `
         <div class="cookie-consent-copy" id="cookie-consent-copy">
             <strong>Your privacy matters</strong>
-            <p>We use optional analytics cookies only if you accept. They save a random browser ID and help us understand site usage, IP and browser/device details. Approximate location is recorded only when our hosting proxy provides it. We do not sell this data or use it for ad retargeting. Bot and essential security logs may still be kept if you decline. <a href="/privacy.html">Privacy details</a></p>
+            <p>We use optional analytics only if you accept. We record your public IP and browser/device details. If IP geolocation is enabled, we send that public IPv4 to IPWho to estimate its location; this is approximate and does not identify your exact address. Websites cannot read your private LAN IP. Bot and essential security logs may still be kept if you decline. <a href="/privacy.html">Privacy details</a></p>
         </div>
         <div class="cookie-consent-actions">
             <button type="button" data-cookie-choice="accepted">Accept analytics</button>
@@ -121,7 +122,7 @@
         settingsButton.hidden = false;
     };
     const saveChoice = choice => {
-        writeCookie(CONSENT_COOKIE, choice, MAX_AGE_180_DAYS);
+        writeCookie(CONSENT_COOKIE, choice === 'accepted' ? CONSENT_ACCEPTED_VALUE : choice, MAX_AGE_180_DAYS);
         if (choice === 'accepted') startAnalytics();
         else {
             clearCookie(DEVICE_COOKIE);
